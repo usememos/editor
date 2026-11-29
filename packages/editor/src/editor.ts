@@ -431,8 +431,13 @@ export class Editor {
     ended: boolean;
     marks: EditorState['storedMarks'];
     recorded: boolean;
-    /** A pointer went down in the editor while composing without ending the composition: the caret may have moved (see `syncComposition`). */
+    /**
+     * A pointer went down in the composed text without ending the composition,
+     * and nothing was composed since: the selection may have moved (see `syncComposition`).
+     */
     pointer?: boolean;
+    /** The commit took its selection from that press, not from the end of the committed word. */
+    moved?: boolean;
   } | null = null;
   private pendingMarkdown: { markdown: string; history?: 'clear' | 'keep' } | null = null;
   /**
@@ -2246,7 +2251,8 @@ export class Editor {
 
   private settleComposition(): void {
     if (this.composing || this.destroyed) return;
-    const composed = this.composition?.recorded;
+    // A press moved the caret off the composed word: nothing was typed where it is now.
+    const composed = this.composition?.recorded && !this.composition.moved;
     this.composition = null;
     for (const id of this.unsettled) this.renderer.invalidate(id);
     this.unsettled.clear();
@@ -2265,6 +2271,9 @@ export class Editor {
     if (this.fromControl(e)) return;
     // Composition input, and the last of it when it arrives after compositionend.
     if (this.composing || (this.composition && COMPOSITION_INPUT.has(e.inputType))) {
+      // The word went on after a press (a click on a clause, a scroll): that
+      // press did not finish it, and the commit puts the caret after the word.
+      if (this.composing && this.composition) this.composition.pointer = false;
       const before = this.composedLength();
       this.syncComposition();
       // Composed text that grew opens a popup as typing does (Android composes every word).
@@ -2317,21 +2326,35 @@ export class Editor {
     const read = this.readDom(before, composition.marks, composition.blockId, ended);
     if (!read && !composition.ended) return;
     const content = containerContent(getBlock((read ?? before).doc, composition.blockId), composition.cell);
-    // A tap while composing moved the caret before the keyboard finished the
-    // word (Android keyboards compose every word): the caret is where it went.
-    // In source mode the whole document is the composed block, so every tap is one.
-    const live = composition.ended && composition.pointer && !replaced ? this.readDomSelection() : null;
     // A committed word ends before the unchanged suffix, even when the IME
     // left the DOM caret on an active clause or sent compositionend before input.
-    const focus = live && isCollapsed(live)
-      ? live.focus
-      : composition.ended && content
-        ? { blockId: composition.blockId, cell: composition.cell, offset: Math.max(0, inlineLength(content) - composition.trailing) }
-        : this.readDomSelection()?.focus;
+    const end: Position | null = composition.ended && content
+      ? { blockId: composition.blockId, cell: composition.cell, offset: Math.max(0, inlineLength(content) - composition.trailing) }
+      : null;
+    // A press while composing moved the selection before the keyboard finished
+    // the word (Android keyboards compose every word): the selection is where
+    // it went. In source mode the whole document is the composed block, so
+    // every press is one. A selection that touches the end of the word is not
+    // taken: it is where the commit puts the caret anyway, or WebKit's own
+    // range over the composed text (see below).
+    const live = end && composition.pointer && !replaced ? this.readDomSelection() : null;
+    const pressed = end && live && !samePosition(live.anchor, end) && !samePosition(live.focus, end) ? live : null;
+    const focus = end ?? this.readDomSelection()?.focus;
+    const selection = pressed ?? (focus ? { anchor: focus, focus } : null);
     const next = read ?? before;
-    const selected = focus ? { ...next, selection: clampSelection(next.doc, { anchor: focus, focus }) } : next;
+    let selected = selection ? { ...next, selection: clampSelection(next.doc, selection) } : next;
+    if (pressed) {
+      // The same as any caret move by the user (see onSelectionChange).
+      composition.moved = true;
+      selected = { ...selected, storedMarks: null };
+      this.shortcut = null;
+      this.history.breakGroup();
+    }
     if (!read) {
+      const changed = !samePosition(selected.selection.anchor, before.selection.anchor) || !samePosition(selected.selection.focus, before.selection.focus);
       this.current = selected;
+      // Nothing was typed, so no commit reports the move.
+      if (pressed && changed) this.emit('selectionChange', { editor: this });
       return;
     }
     if (!composition.recorded) {

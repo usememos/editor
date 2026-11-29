@@ -719,6 +719,95 @@ for (const { mode, markdown, tapIn, expected } of [
   });
 }
 
+/** Adds `window.tap(el, select)`: a touch press on `el`, with `select` moving the selection in between as the browser does. */
+async function installTap(page: Page) {
+  await page.evaluate(() => {
+    (window as any).tap = (el: Element, select: () => void) => {
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+      select();
+      document.dispatchEvent(new Event('selectionchange'));
+      el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+    };
+  });
+}
+
+test('a tap while composing reports the caret move and opens no popup where it lands', async ({ page }) => {
+  await installIme(page);
+  await installTap(page);
+  const moves = await page.evaluate(() => {
+    const editor = (window as any).editor;
+    editor.setMarkdown('#work buy');
+    editor.commands.focus('end');
+    const ime = (window as any).ime;
+    ime.start();
+    ime.update('milk');
+    let moves = 0;
+    editor.on('selectionChange', () => moves++);
+    const root = document.getElementById('editor')!;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let text = walker.nextNode() as Text;
+    while (!text.data.includes('work')) text = walker.nextNode() as Text;
+    // The caret lands inside the tag, where typing would open the tag popup.
+    (window as any).tap(text.parentElement, () => getSelection()!.collapse(text, text.data.indexOf('work') + 2));
+    root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'milk' }));
+    return moves;
+  });
+  expect(moves).toBe(1);
+  await frame(page);
+  await expect(page.locator('.mbe-suggestion-menu')).toBeHidden();
+  await page.keyboard.type('X');
+  expect(await md(page)).toBe('#woXrk buymilk');
+});
+
+test('a word selected by a press while composing stays selected when the keyboard finishes the word', async ({ page }) => {
+  await installIme(page);
+  await installTap(page);
+  await page.evaluate(() => {
+    const editor = (window as any).editor;
+    editor.setOptions({ mode: 'source' });
+    editor.setMarkdown('alpha\n\nbeta ');
+    editor.commands.focus('end');
+    const ime = (window as any).ime;
+    ime.start();
+    ime.update('gamma');
+    const root = document.getElementById('editor')!;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let text = walker.nextNode() as Text;
+    while (!text.data.includes('alpha')) text = walker.nextNode() as Text;
+    const at = text.data.indexOf('alpha');
+    // A long press or a double tap selects the word under it.
+    (window as any).tap(text.parentElement, () => getSelection()!.setBaseAndExtent(text, at, text, at + 5));
+    root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'gamma' }));
+  });
+  await frame(page);
+  await page.keyboard.type('X');
+  expect(await md(page)).toBe('X\n\nbeta gamma');
+});
+
+// A desktop input method takes a click on the underlined text to pick a clause
+// and keeps composing. The commit then leaves the caret after the word, even
+// when the input method left the DOM caret on a clause.
+test('a press that keeps the word composing leaves the caret after the committed word', async ({ page }) => {
+  await installIme(page);
+  await installTap(page);
+  await page.evaluate(() => {
+    const editor = (window as any).editor;
+    editor.setMarkdown('alpha beta');
+    editor.commands.focus('end');
+    const ime = (window as any).ime;
+    ime.start();
+    ime.update('gam');
+    const text = getSelection()!.focusNode as Text;
+    (window as any).tap(text.parentElement, () => getSelection()!.collapse(text, text.data.indexOf('gam') + 1));
+    ime.update('gamma');
+    getSelection()!.collapse(text, text.data.indexOf('gamma') + 2);
+    document.getElementById('editor')!.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'gamma' }));
+  });
+  await frame(page);
+  await page.keyboard.type('X');
+  expect(await md(page)).toBe('alpha betagammaX');
+});
+
 test('leaving an unfinished table composition keeps later typing in saved Markdown', async ({ page }) => {
   await page.evaluate(() => {
     const editor = (window as any).editor;
