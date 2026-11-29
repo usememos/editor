@@ -3426,8 +3426,9 @@ export class Editor {
       // A suggestion commits in pick(), after its menu has received the click.
       if (target && !content?.contains(target) && !this.suggestions.contains(target)) this.endComposition();
       // A tap in the composed block or cell keeps the composition, and the
-      // browser moves the caret before the keyboard finishes the word.
-      else if (target && this.root.contains(target)) this.composition.pointer = true;
+      // browser moves the caret before the keyboard finishes the word. A
+      // press on the suggestion menu is not one, also when the menu is in the root.
+      else if (content?.contains(target)) this.composition.pointer = true;
     }
     if (this.toolbar?.menu && !(target && this.toolbar.contains(target))) this.toolbar.closeMenu();
     if (!this.blockMenu.isOpen) return;
