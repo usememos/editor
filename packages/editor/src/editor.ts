@@ -431,6 +431,8 @@ export class Editor {
     ended: boolean;
     marks: EditorState['storedMarks'];
     recorded: boolean;
+    /** A pointer went down in the editor while composing without ending the composition: the caret may have moved (see `syncComposition`). */
+    pointer?: boolean;
   } | null = null;
   private pendingMarkdown: { markdown: string; history?: 'clear' | 'keep' } | null = null;
   /**
@@ -2315,11 +2317,17 @@ export class Editor {
     const read = this.readDom(before, composition.marks, composition.blockId, ended);
     if (!read && !composition.ended) return;
     const content = containerContent(getBlock((read ?? before).doc, composition.blockId), composition.cell);
+    // A tap while composing moved the caret before the keyboard finished the
+    // word (Android keyboards compose every word): the caret is where it went.
+    // In source mode the whole document is the composed block, so every tap is one.
+    const live = composition.ended && composition.pointer && !replaced ? this.readDomSelection() : null;
     // A committed word ends before the unchanged suffix, even when the IME
     // left the DOM caret on an active clause or sent compositionend before input.
-    const focus = composition.ended && content
-      ? { blockId: composition.blockId, cell: composition.cell, offset: Math.max(0, inlineLength(content) - composition.trailing) }
-      : this.readDomSelection()?.focus;
+    const focus = live && isCollapsed(live)
+      ? live.focus
+      : composition.ended && content
+        ? { blockId: composition.blockId, cell: composition.cell, offset: Math.max(0, inlineLength(content) - composition.trailing) }
+        : this.readDomSelection()?.focus;
     const next = read ?? before;
     const selected = focus ? { ...next, selection: clampSelection(next.doc, { anchor: focus, focus }) } : next;
     if (!read) {
@@ -3394,6 +3402,9 @@ export class Editor {
       const content = block && contentElement(block, this.composition.cell);
       // A suggestion commits in pick(), after its menu has received the click.
       if (target && !content?.contains(target) && !this.suggestions.contains(target)) this.endComposition();
+      // A tap in the composed block or cell keeps the composition, and the
+      // browser moves the caret before the keyboard finishes the word.
+      else if (target && this.root.contains(target)) this.composition.pointer = true;
     }
     if (this.toolbar?.menu && !(target && this.toolbar.contains(target))) this.toolbar.closeMenu();
     if (!this.blockMenu.isOpen) return;

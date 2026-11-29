@@ -679,6 +679,46 @@ for (const move of ['caret key', 'pointer'] as const) {
   });
 }
 
+// Android keyboards keep the word being typed in a composition. A tap moves the
+// caret first; the keyboard then finishes the word, and the browser sends only
+// compositionend. The composition's own block holds the tap in source mode,
+// where the document is one block, and in rich mode for a tap in the same paragraph.
+for (const { mode, markdown, tapIn, expected } of [
+  { mode: 'source', markdown: 'alpha\n\nbeta ', tapIn: 'alpha', expected: 'alXpha\n\nbeta gamma' },
+  { mode: 'rich', markdown: 'alpha beta', tapIn: 'alpha', expected: 'alXpha betagamma' },
+]) {
+  test(`a tap while composing moves the caret when the keyboard finishes the word (${mode})`, async ({ page }) => {
+    await installIme(page);
+    await page.evaluate(({ mode, markdown, tapIn }) => {
+      const editor = (window as any).editor;
+      editor.setOptions({ mode });
+      editor.setMarkdown(markdown);
+      editor.commands.focus('end');
+      const ime = (window as any).ime;
+      ime.start();
+      ime.update('gam');
+      ime.update('gamma');
+      const root = document.getElementById('editor')!;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let text: Text | null = null;
+      while (walker.nextNode()) {
+        if ((walker.currentNode as Text).data.includes(tapIn)) {
+          text = walker.currentNode as Text;
+          break;
+        }
+      }
+      text!.parentElement!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+      getSelection()!.collapse(text!, text!.data.indexOf(tapIn) + 2);
+      document.dispatchEvent(new Event('selectionchange'));
+      text!.parentElement!.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+      root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'gamma' }));
+    }, { mode, markdown, tapIn });
+    await frame(page);
+    await page.keyboard.type('X');
+    expect(await md(page)).toBe(expected);
+  });
+}
+
 test('leaving an unfinished table composition keeps later typing in saved Markdown', async ({ page }) => {
   await page.evaluate(() => {
     const editor = (window as any).editor;
