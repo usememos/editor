@@ -808,6 +808,416 @@ test('a press that keeps the word composing leaves the caret after the committed
   expect(await md(page)).toBe('alpha betagammaX');
 });
 
+// An Android keyboard keeps the word at the caret in a composition, also a word
+// that was already there. Besides composing it does three things with no input
+// event, no key and no pointer: it finishes the word as it is (only
+// compositionend), moves the caret (the space bar's cursor control), and makes
+// the word at the caret the composition (only compositionstart, with the word).
+// The browser's selection is where the user is through all of it.
+test.describe('a keyboard that composes the word at the caret (Android)', () => {
+  /** Adds `window.keyboard`, and loads `markdown` with the caret at its end. */
+  async function installKeyboard(page: Page, markdown: string, mode = 'rich') {
+    await installIme(page);
+    await page.evaluate(({ markdown, mode }) => {
+      const editor = (window as any).editor;
+      editor.setOptions({ mode });
+      editor.setMarkdown(markdown);
+      editor.commands.focus('end');
+      const root = document.getElementById('editor')!;
+      const find = (word: string) => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) if ((walker.currentNode as Text).data.includes(word)) return walker.currentNode as Text;
+        throw new Error(`no text "${word}"`);
+      };
+      (window as any).keyboard = {
+        find,
+        /** The composition ends as it is. */
+        finish: (data = '') => root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data })),
+        /** The caret goes `at` characters into `word`. */
+        caret: (word: string, at: number) => getSelection()!.collapse(find(word), find(word).data.indexOf(word) + at),
+        /** A word of the text becomes the composition. */
+        region: (word: string) => {
+          root.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: word }));
+          root.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: word }));
+        },
+      };
+    }, { markdown, mode });
+  }
+
+  /** The caret's offset in its block, in the model and as the browser has it. */
+  const carets = (page: Page) =>
+    page.evaluate(() => {
+      const editor = (window as any).editor;
+      const sel = getSelection()!;
+      const block = (sel.focusNode instanceof Element ? sel.focusNode : sel.focusNode!.parentElement)!.closest('[data-block-id]')!;
+      const range = document.createRange();
+      range.selectNodeContents(block);
+      range.setEnd(sel.focusNode!, sel.focusOffset);
+      return { model: editor.getSelection().focus.offset, dom: range.toString().length, collapsed: sel.isCollapsed };
+    });
+
+  for (const mode of ['rich', 'source']) {
+    test(`a caret the keyboard moves after it finished the word stays there (${mode})`, async ({ page }) => {
+      await installKeyboard(page, 'alpha beta', mode);
+      await page.evaluate(() => {
+        (window as any).ime.start();
+        (window as any).ime.update('gamma');
+      });
+      await frame(page);
+      // The move follows in the same frame, before the composed block is rendered again.
+      await page.evaluate(() => {
+        (window as any).keyboard.finish('gamma');
+        (window as any).keyboard.caret('alpha', 3);
+      });
+      await frame(page);
+      expect(await carets(page)).toEqual({ model: 3, dom: 3, collapsed: true });
+      await page.keyboard.type('X');
+      expect(await md(page)).toBe('alpXha betagamma');
+    });
+  }
+
+  test('every step of a caret move is kept while the keyboard composes each word it passes', async ({ page }) => {
+    await installKeyboard(page, 'alpha beta');
+    for (const at of [3, 2, 1]) {
+      await page.evaluate(() => (window as any).keyboard.region('beta'));
+      await frame(page);
+      await page.evaluate((at) => {
+        (window as any).keyboard.finish('beta');
+        (window as any).keyboard.caret('beta', at);
+      }, at);
+      await frame(page);
+      expect(await carets(page)).toEqual({ model: 6 + at, dom: 6 + at, collapsed: true });
+    }
+    await page.keyboard.type('X');
+    expect(await md(page)).toBe('alpha bXeta');
+  });
+
+  test('a caret moved to where no word is stays there, and the text it left is not rendered again', async ({ page }) => {
+    await installKeyboard(page, 'alpha beta');
+    await page.evaluate(() => {
+      const keyboard = (window as any).keyboard;
+      (window as any).node = keyboard.find('alpha');
+      keyboard.caret('beta', 2);
+    });
+    await frame(page);
+    await page.evaluate(() => (window as any).keyboard.region('beta'));
+    await frame(page);
+    await page.evaluate(() => {
+      (window as any).keyboard.finish('beta');
+      (window as any).keyboard.caret('alpha', 5);
+    });
+    await frame(page);
+    expect(await carets(page)).toEqual({ model: 5, dom: 5, collapsed: true });
+    // Nothing was composed: replacing the text under the keyboard would restart it.
+    expect(await page.evaluate(() => (window as any).node.isConnected)).toBe(true);
+  });
+
+  test('a suggestion that replaces the word at the caret leaves the caret after it', async ({ page }) => {
+    await installKeyboard(page, 'helo world');
+    await page.evaluate(() => (window as any).keyboard.caret('helo', 2));
+    await frame(page);
+    await page.evaluate(() => (window as any).keyboard.region('helo'));
+    await frame(page);
+    await page.evaluate(() => {
+      const root = document.getElementById('editor')!;
+      const text = (window as any).keyboard.find('helo') as Text;
+      root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: false, inputType: 'insertCompositionText', data: 'hello', isComposing: true }));
+      text.replaceData(0, 4, 'hello');
+      getSelection()!.collapse(text, 5);
+      root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: 'hello', isComposing: true }));
+      root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'hello' }));
+    });
+    await frame(page);
+    expect(await carets(page)).toEqual({ model: 5, dom: 5, collapsed: true });
+    await page.keyboard.type('X');
+    expect(await md(page)).toBe('helloX world');
+  });
+
+  test('a tap in another block keeps its caret when the keyboard finishes the word before the selection change is reported', async ({ page }) => {
+    await installKeyboard(page, 'alpha\n\nbeta');
+    await page.evaluate(() => {
+      (window as any).ime.start();
+      (window as any).ime.update('x');
+    });
+    await frame(page);
+    await page.evaluate(() => {
+      const keyboard = (window as any).keyboard;
+      keyboard.find('alpha').parentElement!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+      keyboard.caret('alpha', 2);
+      keyboard.finish('x');
+    });
+    await frame(page);
+    expect(await carets(page)).toEqual({ model: 2, dom: 2, collapsed: true });
+    await page.keyboard.type('X');
+    expect(await md(page)).toBe('alXpha\n\nbetax');
+  });
+
+  test('a command while composing edits where the keyboard moved the caret', async ({ page }) => {
+    await installKeyboard(page, 'alpha beta');
+    await page.evaluate(() => {
+      (window as any).ime.start();
+      (window as any).ime.update('gamma');
+    });
+    await frame(page);
+    await page.evaluate(() => {
+      (window as any).keyboard.caret('gamma', 2);
+      (window as any).editor.commands.insertText('X');
+    });
+    expect(await md(page)).toBe('alpha betagaXmma');
+  });
+
+  /** Composes `word` at the caret and leaves it composing, with its input in a task that is over. */
+  async function composeWord(page: Page, word: string) {
+    await page.evaluate((word) => {
+      (window as any).ime.start();
+      (window as any).ime.update(word);
+    }, word);
+    await frame(page);
+  }
+
+  // Some keyboards move the caret inside the word they compose without finishing it first.
+  test('a caret the keyboard moved inside the word stays there when the word is finished', async ({ page }) => {
+    await installKeyboard(page, 'alpha beta');
+    await composeWord(page, 'gamma');
+    await page.evaluate(() => (window as any).keyboard.caret('gamma', 2));
+    await frame(page);
+    await page.evaluate(() => (window as any).keyboard.finish('gamma'));
+    await frame(page);
+    expect(await carets(page)).toEqual({ model: 12, dom: 12, collapsed: true });
+    await page.keyboard.type('X');
+    expect(await md(page)).toBe('alpha betagaXmma');
+  });
+
+  // The key arrives before the move's selectionchange and before the composed block is rendered again.
+  for (const { inputType, data, expected } of [
+    { inputType: 'insertText', data: 'X', expected: ['p:alpXha betagamma'] },
+    { inputType: 'deleteContentBackward', data: null, expected: ['p:alha betagamma'] },
+    { inputType: 'insertParagraph', data: null, expected: ['p:alp', 'p:ha betagamma'] },
+  ]) {
+    test(`${inputType} right after the keyboard moved the caret edits at the caret`, async ({ page }) => {
+      await installKeyboard(page, 'alpha beta');
+      await composeWord(page, 'gamma');
+      await page.evaluate(({ inputType, data }) => {
+        const keyboard = (window as any).keyboard;
+        keyboard.finish('gamma');
+        keyboard.caret('alpha', 3);
+        document.getElementById('editor')!.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType, data }));
+      }, { inputType, data });
+      await frame(page);
+      expect(await blocks(page)).toEqual(expected);
+    });
+  }
+
+  test('the next word is composed where the caret went', async ({ page }) => {
+    await installKeyboard(page, 'alpha beta');
+    await composeWord(page, 'gamma');
+    await page.evaluate(() => {
+      (window as any).keyboard.finish('gamma');
+      (window as any).keyboard.caret('alpha', 2);
+    });
+    await frame(page);
+    await page.evaluate(() => (window as any).ime.compose(['z', 'ze'], 'zed', 'end last'));
+    await frame(page);
+    await page.keyboard.type('X');
+    expect(await md(page)).toBe('alzedXpha betagamma');
+  });
+
+  test('composing the words the caret passes changes nothing and reports each move once', async ({ page }) => {
+    await installKeyboard(page, 'alpha beta');
+    await frame(page);
+    await page.evaluate(() => {
+      const counts = { change: 0, selectionChange: 0 };
+      (window as any).counts = counts;
+      (window as any).editor.on('change', () => counts.change++);
+      (window as any).editor.on('selectionChange', () => counts.selectionChange++);
+    });
+    for (const at of [3, 2]) {
+      await page.evaluate(() => (window as any).keyboard.region('beta'));
+      await frame(page);
+      await page.evaluate((at) => {
+        (window as any).keyboard.finish('beta');
+        (window as any).keyboard.caret('beta', at);
+      }, at);
+      await frame(page);
+    }
+    expect(await page.evaluate(() => (window as any).counts)).toEqual({ change: 0, selectionChange: 2 });
+    expect(await md(page)).toBe('alpha beta');
+    // Nothing to undo: no composition recorded a step.
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await md(page)).toBe('alpha beta');
+  });
+
+  test('no popup opens where the keyboard moved the caret after a word', async ({ page }) => {
+    await installKeyboard(page, '#work buy');
+    await composeWord(page, 'milk');
+    await page.evaluate(() => {
+      (window as any).keyboard.finish('milk');
+      // Inside the tag, where typing would open the tag popup.
+      (window as any).keyboard.caret('work', 2);
+    });
+    await frame(page);
+    await expect(page.locator('.mbe-suggestion-menu')).toBeHidden();
+    await page.keyboard.type('X');
+    expect(await md(page)).toBe('#woXrk buymilk');
+  });
+
+  test('a caret the keyboard moves in a table cell stays there', async ({ page }) => {
+    await installKeyboard(page, '| alpha beta | b |\n| --- | --- |\n| c | d |\n');
+    await page.evaluate(() => {
+      const pos = { block: 0, offset: 10, cell: { row: 0, col: 0 } };
+      (window as any).editor.setSelection({ anchor: pos, focus: pos });
+      (window as any).keyboard.region('beta');
+    });
+    await frame(page);
+    await page.evaluate(() => {
+      (window as any).keyboard.finish('beta');
+      (window as any).keyboard.caret('alpha', 2);
+    });
+    await frame(page);
+    expect(await page.evaluate(() => (window as any).editor.getSelection().focus)).toMatchObject({ offset: 2, cell: { row: 0, col: 0 } });
+    await page.keyboard.type('X');
+    expect(await md(page)).toContain('| alXpha beta | b |');
+  });
+
+  // The word is found around the caret, not at its first occurrence in the text.
+  test('a suggestion that replaces the second of two equal words leaves the caret after it', async ({ page }) => {
+    await installKeyboard(page, 'helo helo');
+    await page.evaluate(() => {
+      const text = (window as any).keyboard.find('helo') as Text;
+      getSelection()!.collapse(text, 7);
+    });
+    await frame(page);
+    await page.evaluate(() => (window as any).keyboard.region('helo'));
+    await frame(page);
+    await page.evaluate(() => {
+      const root = document.getElementById('editor')!;
+      const text = (window as any).keyboard.find('helo') as Text;
+      root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: false, inputType: 'insertCompositionText', data: 'hello', isComposing: true }));
+      text.replaceData(5, 4, 'hello');
+      getSelection()!.collapse(text, 10);
+      root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: 'hello', isComposing: true }));
+      root.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'hello' }));
+    });
+    await frame(page);
+    await page.keyboard.type('X');
+    expect(await md(page)).toBe('helo helloX');
+  });
+
+  // Select all from the browser's own menu: the selection is there before the keyboard finishes the word.
+  test('text the browser selected while a word was composed stays selected when the keyboard finishes it', async ({ page }) => {
+    await installKeyboard(page, 'alpha beta');
+    await composeWord(page, 'gamma');
+    await page.evaluate(() => {
+      const text = (window as any).keyboard.find('alpha') as Text;
+      getSelection()!.setBaseAndExtent(text, 0, text, text.length);
+      (window as any).keyboard.finish('gamma');
+    });
+    await frame(page);
+    expect(await page.evaluate(() => getSelection()!.toString())).toBe('alpha betagamma');
+    await page.keyboard.type('X');
+    expect(await md(page)).toBe('X');
+  });
+
+  test('a word finished with the selection outside the editor keeps its text and the caret after it', async ({ page }) => {
+    await installKeyboard(page, 'alpha beta');
+    await composeWord(page, 'gamma');
+    await page.evaluate(() => {
+      getSelection()!.removeAllRanges();
+      (window as any).keyboard.finish('gamma');
+    });
+    await frame(page);
+    expect(await md(page)).toBe('alpha betagamma');
+    expect(await page.evaluate(() => (window as any).editor.getSelection().focus.offset)).toBe(15);
+  });
+
+  // Chromium ends a composition itself the way it does for a keyboard that
+  // finishes the word: compositionend alone, with no input, and the selection
+  // left where it is. Taking focus away makes it do that here.
+  test.describe('in Chromium, which ends the composition itself', () => {
+    test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium only');
+
+    const finishWord = (page: Page) =>
+      page.evaluate(() => {
+        const root = document.getElementById('editor')!;
+        root.blur();
+        root.focus();
+      });
+
+    /** A point on the character `at` of the text that holds `word`. */
+    const pointIn = (page: Page, word: string, at: number) =>
+      page.evaluate(({ word, at }) => {
+        const text = (window as any).keyboard.find(word) as Text;
+        const range = document.createRange();
+        range.setStart(text, at);
+        range.setEnd(text, at + 1);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+      }, { word, at });
+
+    test('a click in the composed paragraph puts the caret there once the word is finished', async ({ page }) => {
+      await installKeyboard(page, 'alpha beta');
+      await startComposing(page, ['gam', 'gamma']);
+      const point = await pointIn(page, 'alpha', 2);
+      await page.mouse.click(point.x, point.y);
+      await finishWord(page);
+      await frame(page);
+      expect(await carets(page)).toEqual({ model: 2, dom: 2, collapsed: true });
+      await page.keyboard.type('X');
+      expect(await md(page)).toBe('alXpha betagamma');
+    });
+
+    test('a caret moved inside the composed word with no press stays there once the word is finished', async ({ page }) => {
+      await installKeyboard(page, 'alpha beta');
+      await startComposing(page, ['gam', 'gamma']);
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowLeft');
+      await finishWord(page);
+      await frame(page);
+      expect(await carets(page)).toEqual({ model: 13, dom: 13, collapsed: true });
+      await page.keyboard.type('X');
+      expect(await md(page)).toBe('alpha betagamXma');
+    });
+
+    test('a word finished with nothing moved leaves the caret after it', async ({ page }) => {
+      await installKeyboard(page, 'alpha beta');
+      await startComposing(page, ['gam', 'gamma']);
+      await finishWord(page);
+      await frame(page);
+      expect(await carets(page)).toEqual({ model: 15, dom: 15, collapsed: true });
+      await page.keyboard.type('X');
+      expect(await md(page)).toBe('alpha betagammaX');
+    });
+
+    // The editor ends the composition for a press outside the composed paragraph.
+    test('a click in another paragraph puts the caret there', async ({ page }) => {
+      await installKeyboard(page, 'alpha\n\nbeta');
+      await startComposing(page, ['gam', 'gamma']);
+      const point = await pointIn(page, 'alpha', 2);
+      await page.mouse.click(point.x, point.y);
+      await frame(page);
+      expect(await carets(page)).toEqual({ model: 2, dom: 2, collapsed: true });
+      await page.keyboard.type('X');
+      expect(await blocks(page)).toEqual(['p:alXpha', 'p:betagamma']);
+    });
+  });
+
+  for (const order of ['end last', 'end first'] as const) {
+    test(`a caret moved after the input method committed the word stays there (compositionend ${order.slice(4)})`, async ({ page }) => {
+      await installKeyboard(page, 'alpha beta');
+      await page.evaluate(async (order) => {
+        (window as any).ime.compose(['gam'], 'gamma', order);
+        // The move is the keyboard's next call, in a task of its own.
+        await new Promise((r) => setTimeout(r, 0));
+        (window as any).keyboard.caret('alpha', 2);
+      }, order);
+      await frame(page);
+      expect(await carets(page)).toEqual({ model: 2, dom: 2, collapsed: true });
+      await page.keyboard.type('X');
+      expect(await md(page)).toBe('alXpha betagamma');
+    });
+  }
+});
+
 test('leaving an unfinished table composition keeps later typing in saved Markdown', async ({ page }) => {
   await page.evaluate(() => {
     const editor = (window as any).editor;

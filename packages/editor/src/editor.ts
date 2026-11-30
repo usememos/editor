@@ -390,6 +390,30 @@ const APP_UI = '.mbe-widget, .mbe-block-after';
 /** Keys that move the caret, which the browser handles unless the editor does. */
 const CARET_KEY = /^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/;
 
+/** The browser selection's two points. */
+interface DomSelection {
+  anchorNode: Node | null;
+  anchorOffset: number;
+  focusNode: Node | null;
+  focusOffset: number;
+}
+
+function sameDomSelection(a: DomSelection, b: DomSelection): boolean {
+  return a.anchorNode === b.anchorNode && a.anchorOffset === b.anchorOffset && a.focusNode === b.focusNode && a.focusOffset === b.focusOffset;
+}
+
+/**
+ * Where a composition that starts over `word`, a word already in `text`
+ * around the caret, ends: at the end of that word, or at the caret when the
+ * word is not there.
+ */
+function composedEnd(text: string, caret: number, word: string): number {
+  for (let start = Math.max(0, caret - word.length); start <= caret; start++) {
+    if (text.startsWith(word, start)) return start + word.length;
+  }
+  return caret;
+}
+
 /** Input types of IME composition. The browser applies them; `input` reads them back. */
 const COMPOSITION_INPUT = new Set(['insertCompositionText', 'deleteCompositionText', 'insertFromComposition', 'deleteByComposition']);
 
@@ -431,12 +455,28 @@ export class Editor {
     ended: boolean;
     marks: EditorState['storedMarks'];
     recorded: boolean;
+    /** The browser edited the composed text: its block is rendered from the model once the composition settles. */
+    edited?: boolean;
+    /**
+     * Composition input arrived in the task that is running. An end in that
+     * task is the input method committing text; an end with no input is the
+     * keyboard letting go of the word (see `syncComposition`).
+     */
+    input?: boolean;
+    /**
+     * The input method committed text: the caret is after it, whatever
+     * selection the commit left behind, until the block is rendered again or
+     * the browser's caret moves (see `browserSelectionStands`).
+     */
+    committed?: boolean;
+    /** The browser selection the commit left behind, known once the commit's task is over. */
+    left?: DomSelection | null;
     /**
      * A pointer went down in the composed text without ending the composition,
      * and nothing was composed since: the selection may have moved (see `syncComposition`).
      */
     pointer?: boolean;
-    /** The commit took its selection from that press, not from the end of the committed word. */
+    /** The selection went elsewhere when or after the composition ended: nothing was typed where it is now. */
     moved?: boolean;
   } | null = null;
   private pendingMarkdown: { markdown: string; history?: 'clear' | 'keep' } | null = null;
@@ -1610,11 +1650,43 @@ export class Editor {
     return { anchor, focus };
   }
 
+  /** The browser selection as it is, to tell later whether it moved. */
+  private domSelection(): DomSelection | null {
+    const sel = this.root.ownerDocument.getSelection();
+    if (!sel || !sel.anchorNode) return null;
+    return { anchorNode: sel.anchorNode, anchorOffset: sel.anchorOffset, focusNode: sel.focusNode, focusOffset: sel.focusOffset };
+  }
+
+  /**
+   * After a composition ended and before its block is rendered again: whether
+   * the browser's selection is where the user is. The model follows it then,
+   * and nothing writes the model's selection over it.
+   *
+   * A caret is the user's, except the one an input method left behind when
+   * it committed text: that one may sit on a clause, and the caret is after
+   * the committed text. Once it moves it is the user's again. Android
+   * keyboards finish the word and move the caret themselves, with no key and
+   * no pointer (a tap, the space bar's cursor control).
+   *
+   * A range is the input method's own (a clause) unless a press or a caret
+   * key made it.
+   */
+  private browserSelectionStands(composition: NonNullable<Editor['composition']>): boolean {
+    if (this.pointerDown || this.caretKey) return true;
+    const sel = this.domSelection();
+    if (!sel || sel.anchorNode !== sel.focusNode || sel.anchorOffset !== sel.focusOffset) return false;
+    if (!composition.committed) return true;
+    const left = composition.left;
+    // Undefined while the commit's task runs: what the browser shows is the commit's.
+    if (left === undefined) return false;
+    return !left || !sameDomSelection(left, sel);
+  }
+
   private onSelectionChange(): void {
     if (this.composing || this.destroyed) return;
     // An IME's last clause selection may arrive before the settle frame.
-    // Explicit pointer and caret-key moves still belong to the user.
-    if (this.composition?.ended && !this.pointerDown && !this.caretKey) return;
+    const ended = this.composition?.ended ? this.composition : null;
+    if (ended && !this.browserSelectionStands(ended)) return;
     const selection = this.readDomSelection();
     if (!selection) {
       if (!this.hasFocus()) this.updateUi();
@@ -1637,6 +1709,11 @@ export class Editor {
     }
     this.caretKey = null;
     this.shortcut = null;
+    if (ended) {
+      // The caret is the user's from here on, and nothing was typed where it went.
+      ended.committed = false;
+      ended.moved = true;
+    }
     const skipped = key?.vertical ? this.skippedBlock(key.from, key.vertical, key.x, selection.focus) : null;
     // A caret cannot sit beside the image of an image block, as a click next to it would put it: select the image.
     const image = this.imageBlockAt(skipped ? { anchor: skipped, focus: skipped } : selection);
@@ -2001,10 +2078,16 @@ export class Editor {
     return e.target instanceof HTMLInputElement || !!(e.target as Element | null)?.closest?.(APP_UI);
   }
 
+  /**
+   * Before a key or input that follows a composition's end: the browser's
+   * selection goes where the model has the caret, unless the browser's is
+   * the user's (see `browserSelectionStands`).
+   */
   private restoreCommittedCaret(): void {
-    if (!this.composition?.ended) return;
+    const composition = this.composition;
+    if (!composition?.ended) return;
     if (this.pendingMarkdown) this.endComposition();
-    else this.syncDomSelection();
+    else if (!this.browserSelectionStands(composition)) this.syncDomSelection();
   }
 
   private onBeforeInput(e: InputEvent): void {
@@ -2214,8 +2297,13 @@ export class Editor {
     this.composing = true;
     const pos = joined ? this.state.selection.focus : to;
     const content = containerContent(getBlock(this.state.doc, pos.blockId), pos.cell);
+    // A keyboard that composes a word already in the text names it (Android
+    // keyboards compose the word at the caret): the composed text ends where
+    // the word does, which may be past the caret.
+    const word = joined ? '' : ((e as CompositionEvent).data ?? '');
+    const end = content && word ? composedEnd(inlineText(content), pos.offset, word) : pos.offset;
     this.composition = {
-      blockId: pos.blockId, cell: pos.cell, trailing: (content ? inlineLength(content) : 0) - pos.offset,
+      blockId: pos.blockId, cell: pos.cell, trailing: (content ? inlineLength(content) : 0) - end,
       ended: false, marks: this.state.storedMarks, recorded: joined,
     };
     this.toolbar?.hide();
@@ -2225,8 +2313,12 @@ export class Editor {
   private onCompositionEnd(e: Event): void {
     if (this.fromControl(e)) return;
     if (!this.composition) {
-      // A composition that started before the editor did.
+      // A composition that started before the editor did, or one the editor
+      // ended itself (a press outside the word, a command) before the
+      // keyboard did. The selection may have moved since, and the render
+      // below writes the model's back.
       this.composing = false;
+      this.onSelectionChange();
       this.reconcileFromDom('other');
       return;
     }
@@ -2234,7 +2326,10 @@ export class Editor {
     this.composition.ended = true;
     this.syncComposition(true);
     this.composing = false;
-    this.unsettled.add(this.composition.blockId);
+    // A composition that changed nothing left the DOM as rendered. Android
+    // keyboards start and end one around each word the caret passes, and
+    // replacing the text under the keyboard would restart it.
+    if (this.composition.edited || this.composition.recorded) this.unsettled.add(this.composition.blockId);
     // Render the block from the model once the browser is done with it: after
     // input that follows in the same task (Firefox sends the last one after
     // compositionend), and not during the next composition (the next Korean
@@ -2251,7 +2346,10 @@ export class Editor {
 
   private settleComposition(): void {
     if (this.composing || this.destroyed) return;
-    // A press moved the caret off the composed word: nothing was typed where it is now.
+    // The caret may have moved since the composition ended, with the
+    // selectionchange still on its way: the render writes the model's caret back.
+    if (this.composition) this.onSelectionChange();
+    // The caret went off the composed word: nothing was typed where it is now.
     const composed = this.composition?.recorded && !this.composition.moved;
     this.composition = null;
     for (const id of this.unsettled) this.renderer.invalidate(id);
@@ -2271,11 +2369,20 @@ export class Editor {
     if (this.fromControl(e)) return;
     // Composition input, and the last of it when it arrives after compositionend.
     if (this.composing || (this.composition && COMPOSITION_INPUT.has(e.inputType))) {
-      // The word went on after a press (a click on a clause, a scroll): that
-      // press did not finish it, and the commit puts the caret after the word.
-      if (this.composing && this.composition) this.composition.pointer = false;
+      const composition = this.composition;
+      if (composition) composition.edited = true;
+      if (this.composing && composition) {
+        // The word went on after a press (a click on a clause, a scroll): that
+        // press did not finish it, and the commit puts the caret after the word.
+        composition.pointer = false;
+        // Until this task is over (see `syncComposition`).
+        composition.input = true;
+        setTimeout(() => {
+          composition.input = false;
+        }, 0);
+      }
       const before = this.composedLength();
-      this.syncComposition();
+      this.syncComposition(false, true);
       // Composed text that grew opens a popup as typing does (Android composes every word).
       if (this.composing && this.composedLength() > before) this.typedForSuggestion();
       return;
@@ -2317,7 +2424,7 @@ export class Editor {
    * Reads the composed text into the model while composing. The browser's
    * DOM for the block already shows it, so the block is not re-rendered.
    */
-  private syncComposition(ended = false): void {
+  private syncComposition(ended = false, input = false): void {
     const composition = this.composition;
     if (!composition || this.readOnly) return;
     const before = this.state;
@@ -2331,19 +2438,42 @@ export class Editor {
     const end: Position | null = composition.ended && content
       ? { blockId: composition.blockId, cell: composition.cell, offset: Math.max(0, inlineLength(content) - composition.trailing) }
       : null;
+    // An input method that commits text sends input in the task of its
+    // compositionend, or after it (Firefox): the caret is after that text.
+    // An end with no input commits nothing. The keyboard let go of the word
+    // (Android keyboards compose every word, and finish it when the caret
+    // moves or before they move it themselves), or the editor ended the
+    // composition: the caret is where the browser has it.
+    const commit = !!end && (input || !!composition.input);
     // A press while composing moved the selection before the keyboard finished
-    // the word (Android keyboards compose every word): the selection is where
-    // it went. In source mode the whole document is the composed block, so
-    // every press is one. A selection that touches the end of the word is not
-    // taken: it is where the commit puts the caret anyway, or WebKit's own
-    // range over the composed text (see below).
-    const live = end && composition.pointer && !replaced ? this.readDomSelection() : null;
-    const pressed = end && live && !samePosition(live.anchor, end) && !samePosition(live.focus, end) ? live : null;
+    // the word: the selection is where it went, also when input came in the
+    // same task. In source mode the whole document is the composed block, so
+    // every press is one. With a press, a selection that touches the end of
+    // the word is not taken: it is where the commit puts the caret anyway, or
+    // WebKit's own range over the composed text (see below). Without one, a
+    // range is taken when the browser ended the composition (`ended`: text
+    // selected from its own menu, which the keyboard then finished the word
+    // for), and is the input method's (a clause) when the editor did.
+    const live = end && !replaced && (composition.pointer || !commit) ? this.readDomSelection() : null;
+    const taken = live && (composition.pointer ? !samePosition(live.anchor, end!) && !samePosition(live.focus, end!) : ended || isCollapsed(live));
+    const user = taken ? live : null;
+    if (end) {
+      composition.committed = commit && !user;
+      if (composition.committed) {
+        composition.moved = false;
+        if (composition.left === undefined) {
+          setTimeout(() => {
+            if (this.composition === composition && composition.left === undefined) composition.left = this.domSelection();
+          }, 0);
+        }
+      }
+    }
     const focus = end ?? this.readDomSelection()?.focus;
-    const selection = pressed ?? (focus ? { anchor: focus, focus } : null);
+    const selection = user ?? (focus ? { anchor: focus, focus } : null);
     const next = read ?? before;
     let selected = selection ? { ...next, selection: clampSelection(next.doc, selection) } : next;
-    if (pressed) {
+    const moved = !!user && !(isCollapsed(user) && samePosition(user.focus, end!));
+    if (moved) {
       // The same as any caret move by the user (see onSelectionChange).
       composition.moved = true;
       selected = { ...selected, storedMarks: null };
@@ -2354,7 +2484,7 @@ export class Editor {
       const changed = !samePosition(selected.selection.anchor, before.selection.anchor) || !samePosition(selected.selection.focus, before.selection.focus);
       this.current = selected;
       // Nothing was typed, so no commit reports the move.
-      if (pressed && changed) this.emit('selectionChange', { editor: this });
+      if (moved && changed) this.emit('selectionChange', { editor: this });
       return;
     }
     if (!composition.recorded) {
