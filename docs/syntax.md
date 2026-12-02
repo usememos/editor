@@ -396,7 +396,7 @@ The serializer escapes only characters that would otherwise change meaning:
 - `&` before something that reads as a character reference;
 - `!` before `[`;
 - a backslash before punctuation;
-- characters an extension lists in `escape` (`math()` lists `$`);
+- characters an extension lists in `escape`, where they would read back as its syntax: with `math()`, the first `$` of `$x$` typed as text, a `$` next to a formula, and a line of `$$`, but not the `$` of `$5` or `$(brew --cache)`;
 - at the start of a line, what would start a block: `#` followed by a space or ending the text, `>`, `-` or `+` followed by a space, `1.`, and so on.
 
 Inline HTML cannot be escaped. When a line break puts HTML that would start an HTML block (a comment, or a tag such as `<div>`) at the start of a line, that line is indented by four spaces, which keeps it in the paragraph. The spaces are not part of the text.

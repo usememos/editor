@@ -21,7 +21,7 @@ test('line-break dialect: editing one block leaves the others as they were', asy
   expect(await md(page)).toBe('* one\n* two\n\n\nlast!');
 });
 
-test('line-break dialect: typed math becomes a formula and keeps its source, typing prices escapes them', async ({ page }) => {
+test('line-break dialect: typed math becomes a formula and keeps its source, and a typed price is saved as typed', async ({ page }) => {
   await page.goto('/?empty');
   await page.locator('#editor').click();
   await page.keyboard.type('a $x\\{y\\}$');
@@ -32,7 +32,7 @@ test('line-break dialect: typed math becomes a formula and keeps its source, typ
   await expect(page.locator('#editor .mbe-view-math')).toHaveAttribute('data-source', '$x\\{y\\}$');
   await page.keyboard.press('Enter');
   await page.keyboard.type('costs $5');
-  expect(await md(page)).toBe('a $x\\{y\\}$ b\n\ncosts \\$5\n');
+  expect(await md(page)).toBe('a $x\\{y\\}$ b\n\ncosts $5\n');
 });
 
 test('line-break dialect: Shift+Enter is saved as a plain newline', async ({ page }) => {

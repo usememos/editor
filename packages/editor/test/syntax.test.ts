@@ -409,11 +409,36 @@ describe('inline', () => {
 
   section('Math', MATH, [
     ["$x^2$ and $$y$$", ["p <math>$x^2$</math> and <math>$$y$$</math>"], SAME],
-    ["costs $5 and $10", ["p costs $5 and $10"], "costs \\$5 and \\$10\n"],
-    ["\\$5", ["p $5"], SAME],
-    ["$ x $", ["p $ x $"], "\\$ x \\$\n"],
-    ["$x $", ["p $x $"], "\\$x \\$\n"],
-    ["$x$5", ["p $x$5"], "\\$x\\$5\n"],
+    // A dollar sign that cannot start math is saved as it is.
+    ["costs $5 and $10", ["p costs $5 and $10"], SAME],
+    ["rm -rf $(brew --cache)", ["p rm -rf $(brew --cache)"], SAME],
+    ["$HOME and $PATH", ["p $HOME and $PATH"], SAME],
+    ["\\$5", ["p $5"], "$5\n"],
+    ["$ x $", ["p $ x $"], SAME],
+    ["$x $", ["p $x $"], SAME],
+    ["$x$5", ["p $x$5"], SAME],
+    ["$$x$", ["p $$x$"], SAME],
+    ["# costs $5", ["h1 costs $5"], SAME],
+    // One that would start math keeps its escape; the closing one needs none.
+    ["\\$x$", ["p $x$"], SAME],
+    ["\\$HOME/$PATH", ["p $HOME/$PATH"], SAME],
+    ["\\$x\\$y$", ["p $x$y$"], SAME],
+    ["\\$$x$$", ["p $$x$$"], SAME],
+    ["\\$\\$x$$y$", ["p $$x$$y$"], SAME],
+    ["# \\$x$", ["h1 $x$"], SAME],
+    // Math reads to a "$" in code or in bold text.
+    ["\\$a `b$`", ["p $a <code>b$</code>"], SAME],
+    ["\\$a **b$**", ["p $a <b>b$</b>"], SAME],
+    // Escaping the second "$" makes it a closing one for the first.
+    ["\\$a \\$b$", ["p $a $b$"], SAME],
+    // Next to a formula, a "$" would change the size of its dollar run.
+    ["$x$\\$", ["p <math>$x$</math>$"], SAME],
+    // A line of "$$" would open a math block.
+    ["\\$$", ["p $$"], SAME],
+    ["\\$$ x", ["p $$ x"], SAME],
+    ["a\\\n\\$$", ["p a⏎$$"], SAME],
+    ["- \\$$", ["bullet:0 $$"], SAME],
+    ["![\\$5](a.png)", ['p <img "a.png" alt="$5">'], SAME],
     ["$a$$b$", ["p <math>$a$$b$</math>"], SAME],
     // An escaped dollar is not part of a dollar run.
     ["\\$$x$", ["p $<math>$x$</math>"], SAME],

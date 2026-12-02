@@ -28,12 +28,20 @@ describe('math', () => {
     expect(rewrite('Euler $e^{i\\pi}$ and $\\{a\\}$')).toBe('Euler $e^{i\\pi}$ and $\\{a\\}$\n');
   });
 
-  it('treats dollar signs that are not math as text, and escapes them when saving', () => {
+  it('treats dollar signs that are not math as text, and saves them without an escape', () => {
     expect(spans('costs $5 and $10')).toEqual(['costs $5 and $10']);
     expect(spans('price \\$5')).toEqual(['price $5']);
     expect(spans('a $ b $ c')).toEqual(['a $ b $ c']);
-    expect(rewrite('costs $5 and $10')).toBe('costs \\$5 and \\$10\n');
-    expect(rewrite('price \\$5')).toBe('price \\$5\n');
+    expect(rewrite('costs $5 and $10')).toBe('costs $5 and $10\n');
+    expect(rewrite('price \\$5')).toBe('price $5\n');
+    expect(rewrite('rm -rf $(brew --cache)')).toBe('rm -rf $(brew --cache)\n');
+  });
+
+  it('escapes a dollar sign that would start math', () => {
+    expect(spans('\\$x$')).toEqual(['$x$']);
+    expect(rewrite('\\$x$')).toBe('\\$x$\n');
+    expect(rewrite('\\$x\\$ and $y$')).toBe('\\$x$ and $y$\n');
+    expect(spans(rewrite('\\$x\\$ and $y$'))).toEqual(['$x$ and ', '[math:$y$]']);
   });
 
   it('reads $$ fences as raw math blocks, also in the middle of a paragraph', () => {
@@ -174,7 +182,7 @@ describe('typing a token', () => {
   it('leaves prices as text', () => {
     const block = type('costs $5 and $10 ');
     expect('content' in block && inlineText(block.content)).toBe('costs $5 and $10 ');
-    expect(serializeMarkdown({ blocks: [block] }, NOTES)).toBe('costs \\$5 and \\$10\n');
+    expect(serializeMarkdown({ blocks: [block] }, NOTES)).toBe('costs $5 and $10\n');
   });
 
   it('turns [^1] into a footnote reference', () => {

@@ -37,7 +37,13 @@ export interface MarkdownOptions {
 export interface MarkdownSyntax {
   readonly inline?: readonly InlineSyntax[];
   readonly block?: readonly BlockSyntax[];
-  /** Characters to backslash-escape in plain text, so typed text cannot start this syntax. */
+  /**
+   * Characters to backslash-escape in plain text, so typed text cannot start
+   * this syntax. A character an inline syntax lists in `triggers` is escaped
+   * only where the text would read back as syntax: where `match` finds a
+   * token at it, where it touches a token's same character, and where its
+   * line would `open` a block. Other characters are escaped everywhere.
+   */
   readonly escape?: string;
 }
 

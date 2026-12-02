@@ -663,9 +663,13 @@ function render(spans: readonly Span[], ctx: InlineContext, strategy: Strategy, 
   // of a string built with += flattens it, which made long paragraphs quadratic.
   const out: string[] = [];
   let last: string | undefined;
+  let length = 0;
+  // Where the characters an extension's syntax starts with were written (see `escapeSyntax`).
+  const marks: number[] = [];
   const write = (text: string) => {
     if (text === '') return;
     out.push(text);
+    length += text.length;
     last = text[text.length - 1];
   };
   tokens.forEach((tok, i) => {
@@ -679,16 +683,78 @@ function render(spans: readonly Span[], ctx: InlineContext, strategy: Strategy, 
     }
     else {
       write(
-        escapeText(tok, ctx, {
-          before: last,
-          after: edgeChar(tokens[i + 1], 'first'),
-          lineStart: last === undefined || last === '\n',
-          atEnd: i === tokens.length - 1,
-        }),
+        escapeText(
+          tok,
+          ctx,
+          {
+            before: last,
+            after: edgeChar(tokens[i + 1], 'first'),
+            lineStart: last === undefined || last === '\n',
+            atEnd: i === tokens.length - 1,
+          },
+          { at: marks, base: length },
+        ),
       );
     }
   });
-  return out.join('');
+  return marks.length > 0 ? escapeSyntax(out.join(''), marks, ctx) : out.join('');
+}
+
+/**
+ * Escapes the characters of `text` at `marks` that an extension's syntax
+ * would read: `$x$` typed as text is math unless its first "$" is escaped,
+ * and the "$" of `$5` or `$(brew --cache)` is not. A character is escaped
+ * where an inline syntax matches at it, where it touches the same character
+ * of a token (`$` before `$x$` would make a `$$` run), and where its line
+ * would open a block. An escape changes what the characters around it read
+ * as, so this repeats until nothing more is read. Going from the end settles
+ * most text in one round: a matcher reads what follows a character.
+ */
+function escapeSyntax(text: string, marks: readonly number[], ctx: InlineContext): string {
+  const { inline, block } = ctx.options;
+  const marked = new Set(marks);
+  // The index of each marked character now, and -1 once it is escaped.
+  const at = marks.slice();
+  const escape = (k: number) => {
+    const p = at[k]!;
+    const written = escapeChar(text[p]!, inline);
+    text = text.slice(0, p) + written + text.slice(p + 1);
+    at[k] = -1;
+    for (let j = k + 1; j < at.length; j++) if (at[j]! >= 0) at[j]! += written.length - 1;
+  };
+  const touchesToken = (p: number) => (text[p + 1] === text[p] && !marked.has(p + 1)) || (p > 0 && text[p - 1] === text[p] && !marked.has(p - 1));
+  for (let k = marks.length - 1; k >= 0; k--) if (touchesToken(marks[k]!)) escape(k);
+
+  const read = (p: number) => inline.some((s) => s.triggers.includes(text[p]!) && s.match(text, p) > p);
+  /** Escapes the first marked character of each line that would open a block. */
+  const escapeBlocks = () => {
+    let changed = false;
+    for (let k = 0; k < at.length; k++) {
+      const p = at[k]!;
+      if (p < 0) continue;
+      const from = text.lastIndexOf('\n', p) + 1;
+      const end = text.indexOf('\n', p);
+      const line = text.slice(from, end < 0 ? text.length : end).replace(/^[ \t]+/, '');
+      if (!block.some((s) => s.open(line))) {
+        // The other marked characters of this line give the same answer.
+        while (k + 1 < at.length && (end < 0 || at[k + 1]! < end)) k++;
+        continue;
+      }
+      escape(k);
+      changed = true;
+    }
+    return changed;
+  };
+  for (;;) {
+    let changed = false;
+    for (let k = at.length - 1; k >= 0; k--) {
+      if (at[k]! < 0 || !read(at[k]!)) continue;
+      escape(k);
+      changed = true;
+    }
+    if (ctx.lineStart && block.length > 0 && escapeBlocks()) changed = true;
+    if (!changed) return text;
+  }
 }
 
 const ALNUM = /[\p{L}\p{N}]/u;
@@ -710,12 +776,15 @@ function escapeChar(ch: string, inline: readonly InlineSyntax[] | undefined): st
 /**
  * Escapes a text token. `before` and `after` are the neighbouring output
  * characters; `lineStart` and `atEnd` tell whether the text starts a line
- * and ends the inline content.
+ * and ends the inline content. With `marks`, a character an extension's
+ * inline syntax starts with is written as it is, and its index, counted
+ * from `base`, is added to `at` for `escapeSyntax`.
  */
 function escapeText(
   tok: { text: string; encodeFirst: boolean; encodeLast: boolean; inLink?: boolean },
   ctx: InlineContext,
   edges: { before: string | undefined; after: string | undefined; lineStart: boolean; atEnd: boolean },
+  marks?: { at: number[]; base: number },
 ): string {
   const lines = tok.text.split('\n');
   // What each "\n" becomes. A hard break cannot end a paragraph, so a final
@@ -755,6 +824,7 @@ function escapeText(
       escape: ctx.options.escape,
       inline: ctx.options.inline,
       autolinks: ctx.options.autolinks && !tok.inLink,
+      marks: marks && { at: marks.at, base: marks.base + out.length },
     });
   });
   return out;
@@ -776,6 +846,8 @@ function escapeLine(
     inline?: readonly InlineSyntax[];
     /** GFM autolink literals are on: plain text that looks like a URL must not read back as a link. */
     autolinks?: boolean;
+    /** Collects where the characters of `escape` that start an inline syntax are, instead of escaping them. */
+    marks?: { at: number[]; base: number };
   },
 ): string {
   if (line === '') return '';
@@ -834,7 +906,12 @@ function escapeLine(
         out += next === '[' ? bs('!') : ch;
         break;
       default:
-        out += o.escape && o.escape.includes(ch) ? bs(ch) : ch;
+        if (!o.escape || !o.escape.includes(ch)) out += ch;
+        else if (o.marks && o.inline?.some((s) => s.triggers.includes(ch))) {
+          // Escaped only where the syntax would read it, which depends on the text around it.
+          o.marks.at.push(o.marks.base + out.length);
+          out += ch;
+        } else out += bs(ch);
     }
   }
   return out;
