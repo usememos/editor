@@ -176,7 +176,7 @@ test('async items: a loading row, earlier items kept while newer ones load, stal
     const { Editor, suggestion } = (window as any).core;
     (window as any).editor.destroy();
     const TAGS = ['work', 'work/planning', 'reading', 'ideas'];
-    const delays: Record<string, number> = { '': 600, w: 400, wo: 20 };
+    const delays: Record<string, number> = { '': 1500, w: 400, wo: 20 };
     const aborted: string[] = ((window as any).aborted = []);
     (window as any).editor = new Editor({
       element: document.getElementById('editor'),
