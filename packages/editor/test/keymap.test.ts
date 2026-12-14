@@ -25,6 +25,19 @@ describe('key names', () => {
     expect(matchesKey(parseKeyName('Mod-Alt-c', handler, true), key({ key: 'ç', code: 'KeyC', metaKey: true, altKey: true }))).toBe(true);
   });
 
+  it('uses the typed letter on other Latin layouts instead of the physical key', () => {
+    // Dvorak: the key labelled C sits where QWERTY has I.
+    const copy = key({ key: 'c', code: 'KeyI', ctrlKey: true });
+    expect(matchesKey(parseKeyName('Mod-i', handler, false), copy)).toBe(false);
+    expect(matchesKey(parseKeyName('Mod-c', handler, false), copy)).toBe(true);
+    // AZERTY: Ctrl+A is typed on the physical Q key.
+    expect(matchesKey(parseKeyName('Mod-q', handler, false), key({ key: 'a', code: 'KeyQ', ctrlKey: true }))).toBe(false);
+  });
+
+  it('falls back to the physical key on non-Latin layouts', () => {
+    expect(matchesKey(parseKeyName('Mod-b', handler, false), key({ key: 'и', code: 'KeyB', ctrlKey: true }))).toBe(true);
+  });
+
   it('matches named keys', () => {
     expect(matchesKey(parseKeyName('Shift-Tab', handler, false), key({ key: 'Tab', shiftKey: true }))).toBe(true);
     expect(matchesKey(parseKeyName('Escape', handler, false), key({ key: 'Escape' }))).toBe(true);

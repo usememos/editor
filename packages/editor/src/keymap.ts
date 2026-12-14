@@ -51,7 +51,11 @@ export function matchesKey(binding: Binding, e: KeyboardEvent): boolean {
   if (key === binding.key && (binding.shift === e.shiftKey || (e.key.length === 1 && !binding.shift && /[^a-z0-9]/.test(key)))) {
     return true;
   }
-  // With Shift or Alt the character changes ("Shift-7" types "&"), so fall back to the physical key.
+  // A plain letter or digit is what the layout says the key is (Dvorak types "c" on the
+  // physical I key), so it must not also match the binding for the key's QWERTY position.
+  if (/^[a-z0-9]$/.test(key)) return false;
+  // With Shift or Alt the character changes ("Shift-7" types "&"), and non-Latin layouts
+  // type other letters, so fall back to the physical key.
   return binding.shift === e.shiftKey && baseKey(e) === binding.key;
 }
 
