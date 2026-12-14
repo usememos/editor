@@ -132,12 +132,12 @@ test('typing edits plain text: no Markdown shortcuts or autolinks, and Shift+Ent
   await open(page, 'a\n');
   await select(page, 1);
   await page.keyboard.press('Enter');
-  await page.keyboard.type('# b **c** https://x.org ');
-  expect(await md(page)).toBe('a\n# b **c** https://x.org \n');
+  await page.keyboard.type('# b **c** ![](a.png) https://x.org ');
+  expect(await md(page)).toBe('a\n# b **c** ![](a.png) https://x.org \n');
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Shift+Enter');
   await page.keyboard.type('d');
-  expect(await md(page)).toBe('a\n# b **c** https://x.org\nd\n');
+  expect(await md(page)).toBe('a\n# b **c** ![](a.png) https://x.org\nd\n');
   expect(await page.locator('#editor .mbe-block').count()).toBe(1);
   expect(await shown(page)).toBe(await md(page));
   expect(await viewProblems(page)).toEqual([]);

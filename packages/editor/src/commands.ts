@@ -75,6 +75,7 @@ import {
   keepQuoteStart,
 } from './model';
 import { emailLiterals, isLiteralBoundary, urlLiteralAt } from './markdown/autolink';
+import { parseInline } from './markdown/inline';
 import type { InlineSyntax } from './markdown/options';
 import { isExcluded } from './decorations';
 
@@ -1356,15 +1357,57 @@ const INLINE_RULES: { re: RegExp; mark: Mark; delim: number }[] = [
   { re: /`([^`]+)`$/, mark: 'code', delim: 1 },
 ];
 
-/**
- * Inline shortcuts: typing the closing delimiter of `**x**`, `*x*`, `_x_`,
- * `` `x` `` or `~~x~~` applies the mark and removes the delimiters.
- */
+/** Mark shortcuts must leave the URL intact until the closing ")" inserts the image. */
+function inImageDestination(before: string): boolean {
+  const start = before.lastIndexOf('![');
+  if (start < 0 || start < before.lastIndexOf('\n') || isEscaped(before, start)) return false;
+  const open = before.indexOf('](', start + 2);
+  if (open < 0) return false;
+
+  // Close the unfinished destination for the same parser that will insert it.
+  const url = before.slice(open + 2).trimStart();
+  let closing = ')';
+  if (url.startsWith('<')) {
+    closing = '>)';
+  } else {
+    let depth = 0;
+    for (let i = 0; i < url.length; i++) {
+      if (url[i] === '\\') i++;
+      else if (url[i] === '(') depth++;
+      else if (url[i] === ')') {
+        if (depth === 0) return false;
+        depth--;
+      } else if (url[i] === ' ' || url[i] === '\t') return false;
+    }
+    closing += ')'.repeat(depth);
+  }
+  const parsed = parseInline(before.slice(start) + closing);
+  return parsed.length === 1 && !!parsed[0]?.image;
+}
+
+/** Inline shortcuts: typing the closing delimiter applies a mark or inserts an image. */
 export function applyInlineInputRules(state: EditorState): EditorState | null {
   const at = inlineAtCaret(state);
   if (!at) return null;
   const { pos, block, content } = at;
   const before = inlineText(content).slice(0, pos.offset);
+
+  if (before.endsWith(')')) {
+    const start = before.lastIndexOf('![');
+    const lineStart = before.lastIndexOf('\n') + 1;
+    if (start < lineStart || isEscaped(before, start)) return null;
+    // Let the closing backtick turn an example like `![](a.png)` into code.
+    const tick = before.lastIndexOf('`', start);
+    if (tick >= lineStart && !isEscaped(before, tick) && !rangeHasMark(content, tick, tick + 1, 'code')) return null;
+    // A pasted URL is already a link. Leave code, other links and atoms intact.
+    const spans = sliceInline(content, start, pos.offset);
+    if (spans.some((s) => isExcluded(s) && s.link !== s.text)) return null;
+    // Only a complete image counts: the first ")" in ![](a(b).png) is part of the URL.
+    const image = parseInline(before.slice(start));
+    if (image.length !== 1 || !image[0]?.image?.src) return null;
+    const next = concatInline(sliceInline(content, 0, start), image, sliceInline(content, pos.offset));
+    return replaceBlock(state, withContainerContent(block, pos.cell, next), caret(block.id, start + 1, pos.cell));
+  }
 
   for (const rule of INLINE_RULES) {
     const m = rule.re.exec(before);
@@ -1379,6 +1422,7 @@ export function applyInlineInputRules(state: EditorState): EditorState | null {
     if (isEscaped(before, start) || (rule.mark !== 'code' && isEscaped(before, innerEnd))) continue;
     // The delimiters must be plain typed characters, not already formatted as code.
     if (rangeHasMark(content, start, end, 'code') || sliceInline(content, start, end).some((s) => s.image)) continue;
+    if (inImageDestination(before)) return null;
     let next = setMarkInRange(content, innerStart, innerEnd, rule.mark, true);
     next = deleteInline(next, innerEnd, end);
     next = deleteInline(next, start, innerStart);

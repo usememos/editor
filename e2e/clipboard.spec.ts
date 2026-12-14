@@ -13,6 +13,37 @@ async function paste(page: import('@playwright/test').Page, data: Record<string,
   }, data);
 }
 
+test('closing image Markdown after pasting a URL embeds it, and Backspace restores the text', async ({ page }) => {
+  const url = 'https://example.org/photo(2).png?size=large&v=1';
+  await page.route(url, (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>' }));
+  await page.keyboard.type('![](');
+  await paste(page, { 'text/plain': url });
+  await expect(page.locator('#editor a')).toHaveAttribute('href', url);
+  await page.keyboard.type(')');
+  await expect(page.locator('#editor img')).toHaveAttribute('src', url);
+  expect(await md(page)).toBe(`![](${url})\n`);
+  await page.keyboard.press('Backspace');
+  expect(await blocks(page)).toEqual([`p:![](${url})`]);
+  await expect(page.locator('#editor a')).toHaveAttribute('href', url);
+});
+
+test('a bare image URL stays a link, and typed and pasted image Markdown respect the image policy', async ({ page }) => {
+  const url = 'https://example.org/photo.png';
+  await page.evaluate(() => {
+    (window as any).editor.setOptions({ resolveUrl: (url: string, kind: string) => (kind === 'image' ? null : url) });
+  });
+  await paste(page, { 'text/plain': url });
+  await expect(page.locator('#editor a')).toHaveAttribute('href', url);
+  await page.keyboard.type(' ');
+  const source = `![chart](${url})`;
+  await page.keyboard.type(source);
+  await page.keyboard.type(' ');
+  await paste(page, { 'text/plain': source });
+  await expect(page.locator('#editor .mbe-image-unavailable')).toHaveText(['chart', 'chart']);
+  await expect(page.locator('#editor img')).toHaveCount(0);
+  expect(await md(page)).toBe(`${url} ${source} ${source}\n`);
+});
+
 test('pasting Markdown inserts blocks', async ({ page }) => {
   await page.keyboard.type('ab');
   await page.keyboard.press('ArrowLeft');

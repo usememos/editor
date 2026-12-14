@@ -2259,7 +2259,7 @@ export class Editor {
       // Shortcuts are separate undo steps, so undo restores the typed characters.
       const typed = this.state;
       if (text === ' ' || text === '-') this.run((s) => cmd.applyBlockInputRules(s, this.markdown));
-      if (text.length === 1 && '*_`~'.includes(text)) this.run((s) => cmd.applyInlineInputRules(s));
+      if (text.length === 1 && '*_`~)'.includes(text)) this.run((s) => cmd.applyInlineInputRules(s));
       if (this.markdown.inline.length > 0) this.run((s) => cmd.applyTokenInputRules(s, this.markdown.inline) ?? s);
       if (text === ' ' && this.markdown.autolinks) this.run((s) => cmd.applyAutolinkInputRule(s) ?? s);
       this.shortcut = this.state.doc !== typed.doc ? { typed, applied: this.state } : null;
