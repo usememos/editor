@@ -645,6 +645,11 @@ describe('typing', () => {
     ['* a *', ['bullet:0 a *']],
     ['** a **', ['p ** a **']],
     ['![](https://example.org/a.png)', ['p <img "https://example.org/a.png" alt="">']],
+    ['![](a(_photo_).png)', ['p <img "a(_photo_).png" alt="">']],
+    ['![](<my _photo_.png>)', ['p <img "my _photo_.png" alt="">']],
+    ['![*fox*](_a_.png) _next_', ['p <img "_a_.png" alt="fox"> <i>next</i>']],
+    ['![](unfinished _next_', ['p ![](unfinished <i>next</i>']],
+    ['\\![](_text_)', ['p \\![](<i>text</i>)']],
     ['see ![red fox](a(b).png "Photo") now', ['p see <img "a(b).png" alt="red fox" title="Photo"> now']],
     ['![a](one.png)![b](two.png)', ['p <img "one.png" alt="a"><img "two.png" alt="b">']],
     ['![a\\]b](<my photo.png>)', ['p <img "my photo.png" alt="a]b">']],
@@ -676,6 +681,11 @@ describe('typing', () => {
   for (const [text, expected] of cases) {
     it(JSON.stringify(text), () => expect(type(text)).toEqual(expected));
   }
+
+  it.each(['_photo_', '__photo__', '*photo*', '**photo**', '~~photo~~', '`photo`'])('keeps %s literal in a typed image URL', (name) => {
+    const url = `https://example.org/${name}.png`;
+    expect(type(`![](${url})`)).toEqual([`p <img "${url}" alt="">`]);
+  });
 
   it('leaves typed URLs as text with autolinks: false', () => {
     expect(type('https://x.com ', { autolinks: false })).toEqual(['p https://x.com ']);

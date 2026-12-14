@@ -1357,6 +1357,34 @@ const INLINE_RULES: { re: RegExp; mark: Mark; delim: number }[] = [
   { re: /`([^`]+)`$/, mark: 'code', delim: 1 },
 ];
 
+/** Mark shortcuts must leave the URL intact until the closing ")" inserts the image. */
+function inImageDestination(before: string): boolean {
+  const start = before.lastIndexOf('![');
+  if (start < 0 || start < before.lastIndexOf('\n') || isEscaped(before, start)) return false;
+  const open = before.indexOf('](', start + 2);
+  if (open < 0) return false;
+
+  // Close the unfinished destination for the same parser that will insert it.
+  const url = before.slice(open + 2).trimStart();
+  let closing = ')';
+  if (url.startsWith('<')) {
+    closing = '>)';
+  } else {
+    let depth = 0;
+    for (let i = 0; i < url.length; i++) {
+      if (url[i] === '\\') i++;
+      else if (url[i] === '(') depth++;
+      else if (url[i] === ')') {
+        if (depth === 0) return false;
+        depth--;
+      } else if (url[i] === ' ' || url[i] === '\t') return false;
+    }
+    closing += ')'.repeat(depth);
+  }
+  const parsed = parseInline(before.slice(start) + closing);
+  return parsed.length === 1 && !!parsed[0]?.image;
+}
+
 /** Inline shortcuts: typing the closing delimiter applies a mark or inserts an image. */
 export function applyInlineInputRules(state: EditorState): EditorState | null {
   const at = inlineAtCaret(state);
@@ -1394,6 +1422,7 @@ export function applyInlineInputRules(state: EditorState): EditorState | null {
     if (isEscaped(before, start) || (rule.mark !== 'code' && isEscaped(before, innerEnd))) continue;
     // The delimiters must be plain typed characters, not already formatted as code.
     if (rangeHasMark(content, start, end, 'code') || sliceInline(content, start, end).some((s) => s.image)) continue;
+    if (inImageDestination(before)) return null;
     let next = setMarkInRange(content, innerStart, innerEnd, rule.mark, true);
     next = deleteInline(next, innerEnd, end);
     next = deleteInline(next, start, innerStart);
