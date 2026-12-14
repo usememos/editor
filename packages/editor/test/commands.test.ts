@@ -557,11 +557,33 @@ describe('block shortcuts', () => {
 });
 
 describe('inline shortcuts', () => {
+  it('leaves image syntax in code, tokens and existing link labels alone', () => {
+    const text = '![](a.png)';
+    for (const block of [
+      codeBlock('', text),
+      paragraph([{ text, marks: ['code'] }]),
+      paragraph([{ text, marks: [], token: 'math' }]),
+      paragraph([{ text, marks: [], link: 'https://example.org' }]),
+    ]) {
+      expect(cmd.applyInlineInputRules(at(state(block), 0, text.length))).toBeNull();
+    }
+  });
+
+  it('replaces only the image syntax in a table cell and keeps the caret there', () => {
+    const t = table([null], [[txt('header')], [[...txt('before '), ...bold('after')]]]);
+    const typed = cmd.insertText(inCell(state(t), 0, 1, 0, 7), '![chart|120x60](a.png)');
+    const result = cmd.applyInlineInputRules(typed)!;
+    expect(result.selection).toEqual(caret(t.id, 8, { row: 1, col: 0 }));
+    expect(result.doc.blocks[0]).toMatchObject({
+      rows: [[txt('header')], [[...txt('before '), { image: { src: 'a.png', alt: 'chart', width: 120, height: 60 } }, ...bold('after')]]],
+    });
+  });
+
   const typed = (text: string) => {
     let s = at(state(paragraph()), 0, 0);
     for (const ch of text) {
       s = cmd.insertText(s, ch);
-      if ('*_`~'.includes(ch)) s = cmd.applyInlineInputRules(s) ?? s;
+      if ('*_`~)'.includes(ch)) s = cmd.applyInlineInputRules(s) ?? s;
     }
     return show(s);
   };

@@ -36,6 +36,20 @@ async function dragHandle(page: Page, side: 'left' | 'right', dx: number) {
   await page.mouse.up();
 }
 
+test('typing image Markdown applies the size and leaves the caret after the image', async ({ page }) => {
+  await open(page, '');
+  await page.locator('#editor').click();
+  const source = '![chart|120](/img/400x200.svg)';
+  await page.keyboard.type(source);
+  await expect(image(page)).toHaveAttribute('width', '120');
+  await expect(image(page)).toHaveAttribute('alt', 'chart');
+  await page.keyboard.press('ControlOrMeta+z');
+  expect(await blocks(page)).toEqual(['p:' + source]);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await page.keyboard.type(' here');
+  expect(await md(page)).toBe(source + ' here\n');
+});
+
 test('a width after the alt text sizes the image and is saved as written', async ({ page }) => {
   await open(page, '![chart|120](/img/400x200.svg)\n');
   await expect(image(page)).toHaveAttribute('width', '120');

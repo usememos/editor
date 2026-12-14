@@ -75,6 +75,7 @@ import {
   keepQuoteStart,
 } from './model';
 import { emailLiterals, isLiteralBoundary, urlLiteralAt } from './markdown/autolink';
+import { parseInline } from './markdown/inline';
 import type { InlineSyntax } from './markdown/options';
 import { isExcluded } from './decorations';
 
@@ -1356,15 +1357,29 @@ const INLINE_RULES: { re: RegExp; mark: Mark; delim: number }[] = [
   { re: /`([^`]+)`$/, mark: 'code', delim: 1 },
 ];
 
-/**
- * Inline shortcuts: typing the closing delimiter of `**x**`, `*x*`, `_x_`,
- * `` `x` `` or `~~x~~` applies the mark and removes the delimiters.
- */
+/** Inline shortcuts: typing the closing delimiter applies a mark or inserts an image. */
 export function applyInlineInputRules(state: EditorState): EditorState | null {
   const at = inlineAtCaret(state);
   if (!at) return null;
   const { pos, block, content } = at;
   const before = inlineText(content).slice(0, pos.offset);
+
+  if (before.endsWith(')')) {
+    const start = before.lastIndexOf('![');
+    const lineStart = before.lastIndexOf('\n') + 1;
+    if (start < lineStart || isEscaped(before, start)) return null;
+    // Let the closing backtick turn an example like `![](a.png)` into code.
+    const tick = before.lastIndexOf('`', start);
+    if (tick >= lineStart && !isEscaped(before, tick) && !rangeHasMark(content, tick, tick + 1, 'code')) return null;
+    // A pasted URL is already a link. Leave code, other links and atoms intact.
+    const spans = sliceInline(content, start, pos.offset);
+    if (spans.some((s) => isExcluded(s) && s.link !== s.text)) return null;
+    // Only a complete image counts: the first ")" in ![](a(b).png) is part of the URL.
+    const image = parseInline(before.slice(start));
+    if (image.length !== 1 || !image[0]?.image?.src) return null;
+    const next = concatInline(sliceInline(content, 0, start), image, sliceInline(content, pos.offset));
+    return replaceBlock(state, withContainerContent(block, pos.cell, next), caret(block.id, start + 1, pos.cell));
+  }
 
   for (const rule of INLINE_RULES) {
     const m = rule.re.exec(before);

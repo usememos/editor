@@ -325,7 +325,8 @@ Marks combine freely, except that text in a code span takes no other mark. The s
 - A link is an attribute on text spans. Links do not nest.
 - Reference labels are not kept: an edited block saves `[text][ref]` as `[text](url "title")`, with the definition's title. Link and image titles are kept, in double quotes, and show as a tooltip. Changing a link's URL keeps its title.
 - An image is one inline atom. Its alt text is plain text. `resolveUrl` can change or drop the displayed `src` without changing the saved Markdown.
-- Typing `[text](url)` or `![alt](src)` does not make a link or an image. The characters stay plain text and are saved escaped, so they read back as text: `\[text\](url)`.
+- Typing the final `)` of `![alt](src)` inserts an image. The address can be typed or pasted. An empty address in `![]()` stays text.
+- Typing `[text](url)` leaves the characters as plain text. They are saved escaped so they read back as text, as in `\[text\](url)`.
 - To add a link, select text and press Mod+K, or paste a URL over it. A URL pasted on its own becomes a link when the app's URL policy allows its scheme, including schemes such as `obsidian://` that Markdown does not autolink. Pasting Markdown, such as `[text](url)` or `![alt](src)`, makes links and images.
 - Images also come from the app: `insertMarkdown`, for example after a `fileHandler()` upload.
 
@@ -410,7 +411,7 @@ Typing the closing delimiter applies the mark and removes the delimiters: `**a**
 - Undo, or Backspace right after the shortcut, before any other edit or caret move, restores the typed characters. They then stay text and are saved escaped: `\*\*a\*\*`.
 - A backslash escapes a delimiter, as in CommonMark: typing `\*a*` or `*a\*` leaves the text as typed. Inside a code span a backslash is literal, so `` `a\` `` is code.
 
-Links and images have no typing shortcut; see [Links and images](#links-and-images).
+The [image shortcut](#links-and-images) also works with a size, alignment or title. For example, typing `![chart|320](a(b).png)` inserts a 320-pixel-wide image only at the last `)`.
 
 ## Syntax extensions
 

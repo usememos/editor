@@ -605,7 +605,7 @@ describe('typing', () => {
     for (const ch of text) {
       state = insertText(state, ch);
       if (ch === ' ' || ch === '-') state = applyBlockInputRules(state) ?? state;
-      if ('*_`~'.includes(ch)) state = applyInlineInputRules(state) ?? state;
+      if ('*_`~)'.includes(ch)) state = applyInlineInputRules(state) ?? state;
       if (inline.length > 0) state = applyTokenInputRules(state, inline) ?? state;
       if (ch === ' ' && options.autolinks !== false) state = applyAutolinkInputRule(state) ?? state;
     }
@@ -644,6 +644,18 @@ describe('typing', () => {
     ['snake_case_ ', ['p snake_case_ ']],
     ['* a *', ['bullet:0 a *']],
     ['** a **', ['p ** a **']],
+    ['![](https://example.org/a.png)', ['p <img "https://example.org/a.png" alt="">']],
+    ['see ![red fox](a(b).png "Photo") now', ['p see <img "a(b).png" alt="red fox" title="Photo"> now']],
+    ['![a](one.png)![b](two.png)', ['p <img "one.png" alt="a"><img "two.png" alt="b">']],
+    ['![a\\]b](<my photo.png>)', ['p <img "my photo.png" alt="a]b">']],
+    ['![](a\\)b.png)', ['p <img "a)b.png" alt="">']],
+    ['![x](a(b)', ['p ![x](a(b)']],
+    ['![x](my photo.png)', ['p ![x](my photo.png)']],
+    ['![]()', ['p ![]()']],
+    ['[x](a.png)', ['p [x](a.png)']],
+    ['\\![x](a.png)', ['p \\![x](a.png)']],
+    ['\\\\![x](a.png)', ['p \\\\<img "a.png" alt="x">']],
+    ['`![x](a.png)`', ['p <code>![x](a.png)</code>']],
     // Autolink literals
     ['go to https://x.com/a. ', ['p go to <a "https://x.com/a">https://x.com/a</a>. ']],
     ['(www.x.com) ', ['p (<a "http://www.x.com">www.x.com</a>) ']],
