@@ -43,6 +43,13 @@ import { calloutOf, lowerIfFits } from '../markdown/lower';
 import { DEFAULT_MARKDOWN, type MarkdownOptions } from '../markdown/options';
 
 export const BLOCK_ATTR = 'data-block-id';
+/**
+ * On the checkbox of a task item drawn inside a raw Markdown block: which of
+ * the block's task items it is, counted in source order from 0. The box is
+ * content of the block's view, so a tick is an edit of the block's source
+ * (`toggleRawTask` in `commands.ts`).
+ */
+export const TASK_ATTR = 'data-task';
 
 /** The view name for code blocks of a language: `code:mermaid`. */
 export function codeViewName(language: string): string {
@@ -169,6 +176,8 @@ export interface RenderContext {
   readonly onImageError?: () => void;
   /** A loaded image element with this `src` from the elements being replaced, to show again instead of a new one. */
   readonly loadedImage?: (src: string) => HTMLImageElement | undefined;
+  /** Set while a raw Markdown block renders: the number of its next task item, in source order (see `TASK_ATTR`). */
+  readonly tasks?: { next: number };
 }
 
 /**
@@ -653,12 +662,14 @@ function renderFlow(blocks: readonly Block[], ctx: RenderContext): HTMLElement {
   return flow;
 }
 
-function appendBlocks(flow: HTMLElement, blocks: readonly Block[], ctx: RenderContext): void {
+function appendBlocks(flow: HTMLElement, blocks: readonly Block[], ctx: RenderContext, tasks?: ReadonlyMap<string, number>): void {
   const elements = new Map<string, HTMLElement>();
   // These blocks are content, not blocks of the document: block views, which are kept per document block, do not apply.
   const inner: RenderContext = ctx.blockView ? { ...ctx, blockView: undefined } : ctx;
   for (const block of blocks) {
     const el = renderBlock(block, inner);
+    const task = tasks?.get(block.id);
+    if (task !== undefined) el.querySelector(':scope > .mbe-marker > .mbe-checkbox')?.setAttribute(TASK_ATTR, String(task));
     elements.set(block.id, el);
     flow.appendChild(el);
   }
@@ -703,7 +714,8 @@ function renderFootnote(definition: FootnoteDefinition, ctx: RenderContext): HTM
 
 /** Markdown rendered as inline content: one paragraph's content in a span; anything else as blocks. */
 function renderInlineMarkdown(source: string, ctx: RenderContext): HTMLElement {
-  const flow = renderNodes(parseAst(source, ctx.markdown).children, ctx);
+  // This source is a part of a block's, so its task items are not numbered as the block's are.
+  const flow = renderNodes(parseAst(source, ctx.markdown).children, ctx.tasks ? { ...ctx, tasks: undefined } : ctx);
   const only = flow.childNodes.length === 1 ? flow.firstElementChild : null;
   if (flow.childNodes.length === 0 || (only && only.tagName === 'P')) {
     const span = ctx.doc.createElement('span');
@@ -728,12 +740,14 @@ export const MARKDOWN_VIEW: SyntaxView = () => false;
  * nodes the model can hold render as blocks; a quote or list it cannot hold
  * becomes a container whose content renders the same way. As with an HTML
  * section, none of it is editable or maps to a model position: the caret or
- * a click shows the source.
+ * a click shows the source. Its task items are numbered in source order
+ * (`TASK_ATTR`), so the editor can tick one while read-only by editing the
+ * source.
  */
 function renderMarkdown(source: string, ctx: RenderContext): HTMLElement {
   const root = ctx.doc.createElement('div');
   root.classList.add('mbe-view-markdown');
-  root.appendChild(renderNodes(parseAst(source, ctx.markdown).children, ctx));
+  root.appendChild(renderNodes(parseAst(source, ctx.markdown).children, { ...ctx, tasks: { next: 0 } }));
   makeInert(root);
   return root;
 }
@@ -750,19 +764,43 @@ function renderNodes(nodes: readonly BlockNode[], ctx: RenderContext): HTMLEleme
   const flow = ctx.doc.createElement('div');
   flow.className = 'mbe-flow';
   let run: Block[] = [];
+  // The number of each task item in the run, by block id.
+  let tasks = new Map<string, number>();
   for (const node of nodes) {
     const blocks = lowerIfFits(node, options, run[run.length - 1]);
     if (blocks) {
       run.push(...blocks);
+      if (ctx.tasks) numberTasks(node, blocks, ctx.tasks, tasks);
       continue;
     }
-    appendBlocks(flow, run, ctx);
+    appendBlocks(flow, run, ctx, tasks);
     run = [];
+    tasks = new Map();
     if (node.type === 'blockQuote') flow.appendChild(renderQuoteNode(node, ctx));
     else if (node.type === 'list') node.items.forEach((item, i) => flow.appendChild(renderItemNode(node, item, i, ctx)));
   }
-  appendBlocks(flow, run, ctx);
+  appendBlocks(flow, run, ctx, tasks);
   return flow;
+}
+
+/** How many task items a node holds, at any depth. */
+function countTasks(node: BlockNode): number {
+  if (node.type === 'blockQuote') return node.children.reduce((sum, child) => sum + countTasks(child), 0);
+  if (node.type !== 'list') return 0;
+  return node.items.reduce((sum, item) => sum + (item.task ? 1 : 0) + item.children.reduce((inner, child) => inner + countTasks(child), 0), 0);
+}
+
+/**
+ * Gives the task items a node lowered into their numbers in the raw block.
+ * Lowering keeps the items in source order, one block each. Were a task item
+ * ever to lower into something else, the numbers are still counted but none
+ * is given out, so a box never stands for the wrong item.
+ */
+function numberTasks(node: BlockNode, blocks: readonly Block[], counter: { next: number }, tasks: Map<string, number>): void {
+  const count = countTasks(node);
+  const items = blocks.filter((block) => block.type === 'listItem' && block.listType === 'task');
+  if (items.length === count) items.forEach((block, i) => tasks.set(block.id, counter.next + i));
+  counter.next += count;
 }
 
 /** A quote the model cannot hold, such as one with a code block in it: a blockquote holding its blocks. */
@@ -796,6 +834,8 @@ function renderItemNode(list: ListNode, node: ListItemNode, index: number, ctx: 
     box.className = 'mbe-checkbox';
     box.type = 'checkbox';
     box.checked = node.checked;
+    // Numbered before the item's content renders: an item comes before the task items it holds.
+    if (ctx.tasks) box.setAttribute(TASK_ATTR, String(ctx.tasks.next++));
     marker.appendChild(box);
   } else if (list.ordered) {
     marker.textContent = `${list.start + index}.`;

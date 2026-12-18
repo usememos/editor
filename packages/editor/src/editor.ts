@@ -73,7 +73,7 @@ import { BlockHandle } from './ui/blockHandle';
 import { LinkCard, type LinkTarget } from './ui/linkCard';
 import { ResizeHandles, type ImageTarget } from './ui/resizeHandles';
 import { Menu, type MenuItem, type MenuSection, isMac, isTouch, matches, setPopupContainer } from './ui/popup';
-import { BLOCK_ATTR, BlockRenderer, atomAt, calloutName, childIndex, contentElement, domText, MARKDOWN_VIEW, domToPosition, positionToDom, type ResolveUrl, defaultResolveUrl } from './view/dom';
+import { BLOCK_ATTR, TASK_ATTR, BlockRenderer, atomAt, calloutName, childIndex, contentElement, domText, MARKDOWN_VIEW, domToPosition, positionToDom, type ResolveUrl, defaultResolveUrl } from './view/dom';
 import { revealedViews, sameRevealed, viewEntry } from './view/reveal';
 import { type SanitizeHtml, htmlView } from './view/html';
 import { scrollRectIntoView } from './view/scroll';
@@ -1567,10 +1567,15 @@ export class Editor {
     });
     this.root.querySelectorAll<HTMLInputElement>('input').forEach((input) => {
       const box = input.classList.contains('mbe-checkbox');
-      input.disabled = this.readOnly && !(box && ticking);
+      // A box drawn inside a view is content of that block, not a task item of the document. It
+      // stays inert, except a task item of a raw Markdown block while ticking: `toggleTaskAt`
+      // ticks that one in the block's source.
+      const inert = box && input.closest('.mbe-view-block') !== null && !(ticking && input.hasAttribute(TASK_ATTR));
+      input.disabled = inert || (this.readOnly && !(box && ticking));
       if (!box) return;
-      input.tabIndex = ticking ? 0 : -1;
-      if (ticking) input.setAttribute('aria-label', taskName(input, this.labels.task));
+      const live = ticking && !inert;
+      input.tabIndex = live ? 0 : -1;
+      if (live) input.setAttribute('aria-label', taskName(input, this.labels.task));
       else input.removeAttribute('aria-label');
     });
   }
@@ -1586,6 +1591,16 @@ export class Editor {
     if (!blockEl) return;
     const id = blockEl.dataset.blockId!;
     const focused = box === this.root.ownerDocument.activeElement;
+    const task = box.getAttribute(TASK_ATTR);
+    if (task !== null) {
+      // A task item of a raw Markdown block. While editing, a click on the block shows its source instead.
+      if (!this.ticking || !this.current.doc.blocks.some((b) => b.id === id)) return;
+      const next = cmd.toggleRawTask(this.current, id, Number(task), this.markdown);
+      if (next === this.current) return;
+      this.apply(next, 'other');
+      if (focused) this.root.querySelector<HTMLElement>(`[data-block-id="${id}"] [${TASK_ATTR}="${task}"]`)?.focus({ preventScroll: true });
+      return;
+    }
     if (!this.readOnly) this.run((s) => cmd.toggleTask(s, id));
     else if (this.ticking && this.current.doc.blocks.some((b) => b.id === id)) this.apply(cmd.toggleTask(this.current, id), 'other');
     else return;
@@ -3999,7 +4014,10 @@ function selectionFromJSON(doc: Doc, value: unknown): Selection | null {
 
 /** Accessible name of a task checkbox: its item's text, or `fallback` when the item is empty. */
 function taskName(box: HTMLElement, fallback: string): string {
-  const text = box.closest('[data-block-id]')?.querySelector('.mbe-content')?.textContent?.trim();
+  // Inside a raw Markdown block the item is not a block of its own, so its own element is asked
+  // first; its content is blocks, and the first of them names it.
+  const content = (box.closest('.mbe-list-item') ?? box.closest('[data-block-id]'))?.querySelector('.mbe-content');
+  const text = (content?.querySelector(':scope > .mbe-flow > *') ?? content)?.textContent?.trim();
   return text || fallback;
 }
 

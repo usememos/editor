@@ -75,8 +75,10 @@ import {
   keepQuoteStart,
 } from './model';
 import { emailLiterals, isLiteralBoundary, urlLiteralAt } from './markdown/autolink';
+import type { BlockNode } from './markdown/ast';
+import { parseAst } from './markdown/blocks';
 import { parseInline } from './markdown/inline';
-import type { InlineSyntax } from './markdown/options';
+import type { InlineSyntax, MarkdownOptions } from './markdown/options';
 import { isExcluded } from './decorations';
 
 export type Command = (state: EditorState) => EditorState;
@@ -1075,6 +1077,71 @@ export function toggleTask(state: EditorState, blockId: string): EditorState {
   if (block.type !== 'listItem' || block.listType !== 'task') return state;
   const next: ListItemBlock = { ...block, checked: !block.checked };
   return replaceBlock(state, next);
+}
+
+/** A task item of some Markdown: the line its marker is on, counted from 1, and whether it is ticked. */
+interface SourceTask {
+  readonly line: number | undefined;
+  readonly checked: boolean;
+}
+
+/** The task items of a syntax tree in source order: an item before the items it holds. */
+function sourceTasks(nodes: readonly BlockNode[], out: SourceTask[] = []): SourceTask[] {
+  for (const node of nodes) {
+    if (node.type === 'blockQuote') sourceTasks(node.children, out);
+    else if (node.type === 'list') {
+      for (const item of node.items) {
+        if (item.task) out.push({ line: item.lines?.start, checked: item.checked });
+        sourceTasks(item.children, out);
+      }
+    }
+  }
+  return out;
+}
+
+const QUOTE_MARKERS = /^(?:[ \t]*>[ \t]?)*/;
+const LIST_MARKER = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/;
+const TASK_BOX = /^\[[ xX]\](?=[ \t]|$)/;
+
+/** Where each task box on a line holds its mark: `- [ ] - [x] a` has two. */
+function taskMarks(line: string): number[] {
+  const marks: number[] = [];
+  let at = QUOTE_MARKERS.exec(line)![0].length;
+  for (let marker = LIST_MARKER.exec(line.slice(at)); marker; marker = LIST_MARKER.exec(line.slice(at))) {
+    at += marker[0].length;
+    if (!TASK_BOX.test(line.slice(at))) continue;
+    marks.push(at + 1);
+    at += 3;
+  }
+  return marks;
+}
+
+/**
+ * Ticks or unticks a task item inside a raw Markdown block: a list the model
+ * cannot hold, such as one with a code block in an item, which is kept as
+ * source. `index` counts the block's task items in source order from 0, as
+ * the block's view numbers their boxes. Only the item's mark changes. The
+ * source is read again after the change, and the state is returned as it
+ * was unless that one item, and nothing else, changed.
+ */
+export function toggleRawTask(state: EditorState, blockId: string, index: number, options?: MarkdownOptions): EditorState {
+  const block = getBlock(state.doc, blockId);
+  if (block.type !== 'raw' || block.syntax !== 'markdown') return state;
+  const source = inlineText(block.content);
+  const before = sourceTasks(parseAst(source, options).children);
+  const task = before[index];
+  if (!task || task.line === undefined) return state;
+  const lines = source.split('\n');
+  const line = lines[task.line - 1];
+  // Items that start on one line are told apart by their order on it.
+  const earlier = before.slice(0, index).filter((other) => other.line === task.line).length;
+  const mark = line === undefined ? undefined : taskMarks(line)[earlier];
+  if (line === undefined || mark === undefined) return state;
+  lines[task.line - 1] = `${line.slice(0, mark)}${task.checked ? ' ' : 'x'}${line.slice(mark + 1)}`;
+  const next = lines.join('\n');
+  const after = sourceTasks(parseAst(next, options).children);
+  const onlyThat = after.length === before.length && after.every((item, i) => item.line === before[i]!.line && item.checked === (i === index ? !task.checked : before[i]!.checked));
+  return onlyThat ? replaceBlock(state, withContent(block, plain(next))) : state;
 }
 
 /** Sets a code block's language, from the input in its header. */
