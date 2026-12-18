@@ -308,6 +308,34 @@ test.describe('read-only with task toggling', () => {
     await page.evaluate(() => (window as any).editor.undo());
     expect(await md(page)).toBe(source);
   });
+
+  test('a task item of a list kept as source ticks, by a click and by Space', async ({ page }) => {
+    // An item with a second paragraph or a code block is more than the model holds, so the list is one raw block.
+    const raw = '- [ ] call the bank\n\n  Ask about the limit.\n\n- [ ] run it\n  ```sh\n  make\n  ```\n- [x] pay rent\n';
+    await page.evaluate((m) => {
+      (window as any).editor.setMarkdown(m);
+      (window as any).changes = [];
+    }, raw);
+    const boxes = page.locator('#editor .mbe-view-markdown .mbe-checkbox');
+    await expect(boxes).toHaveCount(3);
+    await expect(boxes.first()).toBeEnabled();
+    await expect(boxes.nth(1)).toHaveAttribute('aria-label', 'run it');
+    await boxes.nth(1).click();
+    await expect.poll(() => page.evaluate(() => (window as any).changes)).toEqual([
+      '- [ ] call the bank\n\n  Ask about the limit.\n\n- [x] run it\n  ```sh\n  make\n  ```\n- [x] pay rent\n',
+    ]);
+    await expect(boxes.nth(1)).toBeChecked();
+    expect(await page.evaluate(() => (window as any).editor.hasFocus())).toBe(false);
+    await boxes.nth(2).focus();
+    await page.keyboard.press('Space');
+    await expect.poll(md.bind(null, page)).toBe('- [ ] call the bank\n\n  Ask about the limit.\n\n- [x] run it\n  ```sh\n  make\n  ```\n- [ ] pay rent\n');
+    await expect(boxes.nth(2)).toBeFocused();
+    // Without taskToggle, and while editing, the boxes are content of the block's view again.
+    await page.evaluate(() => (window as any).editor.setOptions({ taskToggle: false }));
+    await expect(boxes.first()).toBeDisabled();
+    await page.evaluate(() => (window as any).editor.setOptions({ editable: true, taskToggle: true }));
+    await expect(boxes.first()).toBeDisabled();
+  });
 });
 
 test('empty lines are saved as &nbsp; and load back', async ({ page }) => {
