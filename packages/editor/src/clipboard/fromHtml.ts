@@ -2,7 +2,7 @@
 //
 // The converter walks the DOM once. Block elements (p, h1–h6, lists, quotes,
 // pre, tables, hr) become blocks; everything inline is collected into spans
-// with marks and links. Formatting comes from tags (strong, em, s, code, a)
+// with marks and links. Formatting comes from tags (strong, em, s, mark, code, a)
 // and from inline styles (font-weight, font-style, text-decoration,
 // monospace fonts), which is how Google Docs marks text: it wraps the whole
 // clipboard in `<b style="font-weight:normal" id="docs-internal-guid-…">`,
@@ -135,6 +135,7 @@ function formatOf(el: Element, parent: Format): Format {
   if (tag === 'b' || tag === 'strong') marks.add('bold');
   if (tag === 'i' || tag === 'em' || tag === 'cite' || tag === 'dfn' || tag === 'var') marks.add('italic');
   if (tag === 's' || tag === 'del' || tag === 'strike') marks.add('strike');
+  if (tag === 'mark') marks.add('highlight');
   if (tag === 'code' || tag === 'kbd' || tag === 'samp' || tag === 'tt') marks.add('code');
   if (tag === 'pre') whiteSpace = 'pre';
   if (tag === 'a') {

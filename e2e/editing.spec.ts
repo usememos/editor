@@ -141,9 +141,10 @@ test('"---" makes a divider and Backspace removes it', async ({ page }) => {
 });
 
 test('inline shortcuts', async ({ page }) => {
-  await page.keyboard.type('a **bold** and `code` here');
-  expect(await md(page)).toBe('a **bold** and `code` here\n');
+  await page.keyboard.type('a **bold** ==highlight== and `code` here');
+  expect(await md(page)).toBe('a **bold** ==highlight== and `code` here\n');
   await expect(page.locator('#editor strong')).toHaveText('bold');
+  await expect(page.locator('#editor mark')).toHaveText('highlight');
   await expect(page.locator('#editor code')).toHaveText('code');
 });
 

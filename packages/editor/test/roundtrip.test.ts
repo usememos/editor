@@ -415,7 +415,7 @@ function random(seed: number) {
 
 const ALPHABET = 'ab .,"*_~`[]()!<>&#-=+1\\|\n:;é\t'.split('');
 const SNIPPETS = ['- ', '1. ', '# ', '> ', '---', '| - |', '```', '    ', '[x] ', '<div>', '==='];
-const MARKS: Mark[] = ['bold', 'italic', 'strike', 'code'];
+const MARKS: Mark[] = ['bold', 'italic', 'strike', 'highlight', 'code'];
 const sizes = random(11);
 
 function randomInline(r: ReturnType<typeof random>, allowHtml: boolean): Span[] {

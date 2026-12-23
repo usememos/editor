@@ -1,9 +1,9 @@
 // Inline Markdown parser (CommonMark 0.31.2 section 6 and appendix A, plus GFM
-// strikethrough).
+// strikethrough and the `==text==` highlight extension).
 //
 // The parser scans a paragraph's text once, left to right. Most constructs
 // (code spans, autolinks, raw HTML, entities, escapes) are recognized on the
-// spot. Emphasis and links need lookahead, so their delimiters (`*`, `_`, `~`,
+// spot. Emphasis and links need lookahead, so their delimiters (`*`, `_`, `~`, `=`,
 // `[`, `![`) are pushed as text nodes onto two stacks, and resolved when a
 // `]` arrives (links) or at the end (emphasis), exactly as described in the
 // spec's appendix. Nodes live in a doubly linked tree while parsing so that
@@ -46,7 +46,7 @@ export function parseInlines(src: string, refs: RefMap, syntax: readonly InlineS
  * possible delimiter.
  */
 /** No character that can start CommonMark inline syntax. */
-const rePlain = /^[^\n`[\]\\!<&*_~]*$/;
+const rePlain = /^[^\n`[\]\\!<&*_~=]*$/;
 /** What can start a GFM autolink literal: `www.`, a scheme, or an e-mail's `@`. */
 const reLiteralStart = /www\.|:\/\/|@/i;
 
@@ -76,7 +76,7 @@ function linkEmails(nodes: InlineNode[]): InlineNode[] {
         pos = to;
       }
       if (pos < node.value.length) out.push(sliceText(node, pos, node.value.length));
-    } else if (node.type === 'emphasis' || node.type === 'strong' || node.type === 'strike') {
+    } else if (node.type === 'emphasis' || node.type === 'strong' || node.type === 'strike' || node.type === 'highlight') {
       const children = linkEmails(node.children);
       if (children !== node.children) changed = true;
       out.push(children === node.children ? node : { ...node, children });
@@ -156,6 +156,7 @@ const C_CLOSE_PAREN = 41;
 const C_ASTERISK = 42;
 const C_COLON = 58;
 const C_LESSTHAN = 60;
+const C_EQUAL = 61;
 const C_OPEN_BRACKET = 91;
 const C_BACKSLASH = 92;
 const C_CLOSE_BRACKET = 93;
@@ -198,7 +199,7 @@ const reLinkLabel = /\[(?:[^\\[\]]|\\[\s\S]){0,1000}\]/y;
 const reSpnl = /[ \t]*(?:\n[ \t]*)?/y;
 const reSpaceAtEndOfLine = /[ \t]*(?:\n|$)/y;
 /** A run of characters that cannot start any inline construct. */
-const reMain = /[^\n`[\]\\!<&*_~]+/y;
+const reMain = /[^\n`[\]\\!<&*_~=]+/y;
 const reBackticks = /`+/y;
 
 const reUnicodeWhitespace = /[\t\n\f\r\p{Zs}]/u;
@@ -434,6 +435,7 @@ function toAst(parent: Node): InlineNode[] {
       case 'emphasis':
       case 'strong':
       case 'strike':
+      case 'highlight':
         out.push(positioned(n, { type: n.type, children: toAst(n) }));
         break;
       case 'link':
@@ -464,7 +466,7 @@ function toAst(parent: Node): InlineNode[] {
 // Delimiter and bracket stacks
 
 interface Delimiter {
-  /** Character code of `*`, `_` or `~`. */
+  /** Character code of `*`, `_`, `~` or `=`. */
   cc: number;
   /** Delimiters not used up yet. */
   count: number;
@@ -576,6 +578,7 @@ class InlineParser {
       case C_ASTERISK:
       case C_UNDERSCORE:
       case C_TILDE:
+      case C_EQUAL:
         handled = this.handleDelim(c, block);
         break;
       case C_OPEN_BRACKET:
@@ -629,9 +632,15 @@ class InlineParser {
       const reCandidate = /www\.|(?:https?|ftp):\/\//gi;
       for (const c of m[0].matchAll(reCandidate)) {
         const at = start + c.index!;
-        if (!isLiteralBoundary(this.subject[at - 1], c[0].toLowerCase() === 'www.')) continue;
+        const highlight = this.delimiters?.cc === C_EQUAL && this.delimiters.canOpen ? this.delimiters : null;
+        if (highlight?.node.to !== at && !isLiteralBoundary(this.subject[at - 1], c[0].toLowerCase() === 'www.')) continue;
         const url = urlLiteralAt(this.subject, at);
         if (!url) continue;
+        // A URL may itself end in ==, so only release a closing delimiter inside a highlight.
+        if (highlight && url.href.endsWith('==') && !url.href.endsWith('===')) {
+          url.end -= 2;
+          url.href = url.href.slice(0, -2);
+        }
         if (at > start) block.append(this.text(start, at));
         const link = new Node('link', at, url.end);
         link.destination = url.href;
@@ -841,6 +850,7 @@ class InlineParser {
     }
     // GFM strikethrough uses runs of one or two tildes only.
     if (cc === C_TILDE && count > 2) canOpen = canClose = false;
+    if (cc === C_EQUAL && count !== 2) canOpen = canClose = false;
 
     const node = this.text(start, this.pos);
     block.append(node);
@@ -884,17 +894,15 @@ class InlineParser {
         closer = closer.next;
         continue;
       }
-      const key =
-        closer.cc === C_TILDE
-          ? 100 + closer.count
-          : closer.cc * 10 + (closer.canOpen ? 3 : 0) + (closer.origCount % 3);
+      const exact = closer.cc === C_TILDE ? 'strike' : closer.cc === C_EQUAL ? 'highlight' : null;
+      const key = closer.cc * 10 + (exact ? closer.count : (closer.canOpen ? 3 : 0) + (closer.origCount % 3));
       const limit = openersBottom.has(key) ? openersBottom.get(key)! : bottom;
 
       let opener = closer.prev;
       let found = false;
       while (opener && opener !== bottom && opener !== limit) {
         if (opener.cc === closer.cc && opener.canOpen) {
-          if (closer.cc === C_TILDE) {
+          if (exact) {
             if (opener.count === closer.count) {
               found = true;
               break;
@@ -915,8 +923,8 @@ class InlineParser {
 
       const oldCloser = closer;
       if (found && opener) {
-        const use = closer.cc === C_TILDE ? closer.count : closer.count >= 2 && opener.count >= 2 ? 2 : 1;
-        const type = closer.cc === C_TILDE ? 'strike' : use === 1 ? 'emphasis' : 'strong';
+        const use = exact ? closer.count : closer.count >= 2 && opener.count >= 2 ? 2 : 1;
+        const type = exact ?? (use === 1 ? 'emphasis' : 'strong');
         const openerNode = opener.node;
         const closerNode = closer.node;
         opener.count -= use;

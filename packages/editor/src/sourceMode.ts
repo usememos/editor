@@ -651,7 +651,7 @@ export function blockEndOffset(doc: Doc, blockId: string, loaded: { doc: Doc; so
 // Formatting keys: text edits that wrap the selection in a marker or change
 // the lines it touches, each one undo step, as the list keys are.
 
-export type WrapMarker = '**' | '*' | '`' | '~~';
+export type WrapMarker = '**' | '*' | '`' | '~~' | '==';
 
 const WORD = /[\p{L}\p{N}_]/u;
 const ATX_PREFIX = /^(#{1,6})(?:[ \t]+|$)/;

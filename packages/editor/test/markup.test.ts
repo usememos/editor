@@ -14,7 +14,7 @@ const show = (md: string) => markdownMarkup(md).ranges.map((r) => [r.kind, md.sl
 
 describe('markdownMarkup', () => {
   it('marks inline syntax and the text it marks', () => {
-    expect(show('a **b** *c* ~~d~~ `e` [f](/g "h") <i@j.k> www.l.m \\* &amp; ![n](o)\n')).toEqual([
+    expect(show('a **b** *c* ~~d~~ ==hi== `e` [f](/g "h") <i@j.k> www.l.m \\* &amp; ![n](o)\n')).toEqual([
       ['marker', '**'],
       ['strong', 'b'],
       ['marker', '**'],
@@ -24,6 +24,9 @@ describe('markdownMarkup', () => {
       ['marker', '~~'],
       ['strike', 'd'],
       ['marker', '~~'],
+      ['marker', '=='],
+      ['highlight', 'hi'],
+      ['marker', '=='],
       ['marker', '`'],
       ['code', 'e'],
       ['marker', '`'],

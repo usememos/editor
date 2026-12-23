@@ -240,6 +240,18 @@ test('smartLists: false makes Enter a line break and Tab indent as in a code blo
   expect(await md(page)).toBe('- a\n\n  - b\n');
 });
 
+test('toggleHighlight keeps the selection across source and rich mode', async ({ page }) => {
+  await open(page, 'a word here\n');
+  await select(page, 2, 6);
+  await page.evaluate(() => (window as any).editor.commands.toggleHighlight());
+  expect(await md(page)).toBe('a ==word== here\n');
+  await expect(page.locator('#editor .mbe-src-highlight')).toHaveText('word');
+  await setMode(page, 'rich');
+  expect(await page.evaluate(() => (window as any).editor.isActive('highlight'))).toBe(true);
+  await page.evaluate(() => (window as any).editor.commands.toggleHighlight());
+  expect(await md(page)).toBe('a word here\n');
+});
+
 test('formatting keys wrap the selection or the word at the caret, as one undo step each', async ({ page }) => {
   await open(page, 'some word here\n');
   await select(page, 5, 9);

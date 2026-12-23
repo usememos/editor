@@ -19,7 +19,7 @@ import { SegmentBuilder, lineTable, sourcePieces } from './sourceMap';
  * string, `escape` an escape or entity, `url` a destination or bare URL,
  * `html` raw HTML and `token` an extension's syntax.
  */
-export type MarkupKind = 'marker' | 'heading' | 'em' | 'strong' | 'strike' | 'code' | 'link' | 'url' | 'html' | 'token' | 'escape' | 'lang';
+export type MarkupKind = 'marker' | 'heading' | 'em' | 'strong' | 'strike' | 'highlight' | 'code' | 'link' | 'url' | 'html' | 'token' | 'escape' | 'lang';
 
 export interface MarkupRange extends Range {
   readonly kind: MarkupKind;
@@ -142,7 +142,8 @@ export function markdownMarkup(text: string, options?: MarkdownOptions): Markup 
             break;
           case 'emphasis':
           case 'strong':
-          case 'strike': {
+          case 'strike':
+          case 'highlight': {
             const open = node.syntax?.find((s) => s.kind === 'open');
             const close = node.syntax?.find((s) => s.kind === 'close');
             for (const s of node.syntax ?? []) pieces(source, s.from, s.to, 'marker');

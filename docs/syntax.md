@@ -295,6 +295,7 @@ Typed at the start of a paragraph. Undo, or Backspace right after the shortcut, 
 | Emphasis | `*a*`, `_a_` | `italic` mark | `*a*` |
 | Strong | `**a**`, `__a__` | `bold` mark | `**a**` |
 | Strikethrough (GFM) | `~a~`, `~~a~~` | `strike` mark | `~~a~~` |
+| [Highlight](https://www.markdownguide.org/extended-syntax/#highlight) | `==a==` | `highlight` mark (`<mark>`) | `==a==` |
 | Code span | `` `a` `` | `code` mark | Fence one longer than the longest backtick run inside |
 | Link | `[text](https://x "title")` | `link` and `linkTitle` on the spans | Same |
 | Reference link | `[text][ref]`, `[ref]` | `link` on the spans | `[text](https://x)` |
@@ -309,7 +310,7 @@ Typed at the start of a paragraph. Undo, or Backspace right after the shortcut, 
 ### Marks
 
 ```md
-**bold**, *italic*, ~~strike~~, `code`, and ***bold italic***
+**bold**, *italic*, ~~strike~~, ==highlight==, `code`, and ***bold italic***
 ```
 
 Marks combine freely, except that text in a code span takes no other mark. The serializer chooses delimiters and, where needed, character references so the text reads back the same. For example, a letter directly after closing bold is written as `**three!**&#98;`.
@@ -395,6 +396,7 @@ The serializer escapes only characters that would otherwise change meaning:
 
 - `` ` ``, `*`, `~`, `[` and `]`;
 - `_` outside a word;
+- literal `=` signs that would form or extend a highlight delimiter;
 - `<` before a letter, `/`, `!` or `?`;
 - `&` before something that reads as a character reference;
 - `!` before `[`;
@@ -404,11 +406,11 @@ The serializer escapes only characters that would otherwise change meaning:
 
 Inline HTML cannot be escaped. When a line break puts HTML that would start an HTML block (a comment, or a tag such as `<div>`) at the start of a line, that line is indented by four spaces, which keeps it in the paragraph. The spaces are not part of the text.
 
-`#`, `@`, `:` and `=` in running text are not escaped. Where an extension reads a backslash escape as its own token (`tags()` reads `\#`), the serializer writes a character reference instead, such as `&#35;`.
+`#`, `@`, `:` and single `=` signs in running text are not escaped. Where an extension reads a backslash escape as its own token (`tags()` reads `\#`), the serializer writes a character reference instead, such as `&#35;`.
 
 ### Inline typing shortcuts
 
-Typing the closing delimiter applies the mark and removes the delimiters: `**a**`, `__a__`, `*a*`, `_a_`, `` `a` ``, `~~a~~`. Text typed next does not continue the mark.
+Typing the closing delimiter applies the mark and removes the delimiters: `**a**`, `__a__`, `*a*`, `_a_`, `` `a` ``, `~~a~~`, `==a==`. Text typed next does not continue the mark.
 
 - Undo, or Backspace right after the shortcut, before any other edit or caret move, restores the typed characters. They then stay text and are saved escaped: `\*\*a\*\*`.
 - A backslash escapes a delimiter, as in CommonMark: typing `\*a*` or `*a\*` leaves the text as typed. Inside a code span a backslash is literal, so `` `a\` `` is code.
@@ -577,7 +579,7 @@ tags({ scan: (text, from, to) => myTagGrammar(text, from, to) });
 
 ## Other syntax
 
-Syntax that neither CommonMark, GFM nor an extension defines is plain text. It is saved as typed, apart from the escapes in [Escaping on save](#escaping-on-save). Examples: `==highlight==`, `[[wiki link]]`, `:emoji:`, `{attributes}`.
+Syntax that neither CommonMark, GFM nor an extension defines is plain text. It is saved as typed, apart from the escapes in [Escaping on save](#escaping-on-save). Examples: `[[wiki link]]`, `:emoji:`, `{attributes}`.
 
 Multi-line constructs from other dialects are read as CommonMark. For example, this container directive loads as one paragraph:
 

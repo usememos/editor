@@ -3,7 +3,7 @@
 
 import { type Block, type Doc, type Inline, type Span, isQuotable } from '../src/model';
 
-const TAGS: Record<string, string> = { bold: 'b', italic: 'i', strike: 's', code: 'code', html: 'html' };
+const TAGS: Record<string, string> = { bold: 'b', italic: 'i', strike: 's', highlight: 'mark', code: 'code', html: 'html' };
 
 function span(s: Span): string {
   let out = s.image
@@ -14,7 +14,7 @@ function span(s: Span): string {
   return s.link === undefined ? out : `<a ${JSON.stringify(s.link)}>${out}</a>`;
 }
 
-/** Inline content as text with tags: `<b>`, `<i>`, `<s>`, `<code>`, `<html>`, `<a "url">`, `<token>`, `<img>`. "\n" is "⏎". */
+/** Inline content as text with tags: `<b>`, `<i>`, `<s>`, `<mark>`, `<code>`, `<html>`, `<a "url">`, `<token>`, `<img>`. "\n" is "⏎". */
 export function inlineForm(inline: Inline): string {
   return inline.map(span).join('');
 }

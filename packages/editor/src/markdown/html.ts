@@ -190,6 +190,11 @@ class Renderer {
         this.inlines(node.children);
         this.out += '</strong>';
         break;
+      case 'highlight':
+        this.out += '<mark>';
+        this.inlines(node.children);
+        this.out += '</mark>';
+        break;
       case 'strike':
         this.out += '<del>';
         this.inlines(node.children);

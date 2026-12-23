@@ -1352,6 +1352,7 @@ const INLINE_RULES: { re: RegExp; mark: Mark; delim: number }[] = [
   { re: /(?:^|[^*])\*\*([^*\s](?:[^*]*[^*\s])?)\*\*$/, mark: 'bold', delim: 2 },
   { re: /(?:^|[^_\p{L}\p{N}])__([^_\s](?:[^_]*[^_\s])?)__$/u, mark: 'bold', delim: 2 },
   { re: /~~([^~\s](?:[^~]*[^~\s])?)~~$/, mark: 'strike', delim: 2 },
+  { re: /(?:^|[^=])==([^=\s](?:(?:[^=]|=(?!=))*[^=\s])?)==$/, mark: 'highlight', delim: 2 },
   { re: /(?:^|[^*])\*([^*\s](?:[^*]*[^*\s])?)\*$/, mark: 'italic', delim: 1 },
   { re: /(?:^|[^_\p{L}\p{N}])_([^_\s](?:[^_]*[^_\s])?)_$/u, mark: 'italic', delim: 1 },
   { re: /`([^`]+)`$/, mark: 'code', delim: 1 },
@@ -1392,13 +1393,15 @@ export function applyInlineInputRules(state: EditorState): EditorState | null {
   const { pos, block, content } = at;
   const before = inlineText(content).slice(0, pos.offset);
 
+  // Leave examples like `![](a.png)` and `==text==` intact until the closing backtick.
+  const inTypedCode = (start: number) => {
+    const tick = before.lastIndexOf('`', start);
+    return tick > before.lastIndexOf('\n') && !isEscaped(before, tick) && !rangeHasMark(content, tick, tick + 1, 'code');
+  };
+
   if (before.endsWith(')')) {
     const start = before.lastIndexOf('![');
-    const lineStart = before.lastIndexOf('\n') + 1;
-    if (start < lineStart || isEscaped(before, start)) return null;
-    // Let the closing backtick turn an example like `![](a.png)` into code.
-    const tick = before.lastIndexOf('`', start);
-    if (tick >= lineStart && !isEscaped(before, tick) && !rangeHasMark(content, tick, tick + 1, 'code')) return null;
+    if (start <= before.lastIndexOf('\n') || isEscaped(before, start) || inTypedCode(start)) return null;
     // A pasted URL is already a link. Leave code, other links and atoms intact.
     const spans = sliceInline(content, start, pos.offset);
     if (spans.some((s) => isExcluded(s) && s.link !== s.text)) return null;
@@ -1422,7 +1425,7 @@ export function applyInlineInputRules(state: EditorState): EditorState | null {
     if (isEscaped(before, start) || (rule.mark !== 'code' && isEscaped(before, innerEnd))) continue;
     // The delimiters must be plain typed characters, not already formatted as code.
     if (rangeHasMark(content, start, end, 'code') || sliceInline(content, start, end).some((s) => s.image)) continue;
-    if (inImageDestination(before)) return null;
+    if (inImageDestination(before) || (rule.mark === 'highlight' && inTypedCode(start))) return null;
     let next = setMarkInRange(content, innerStart, innerEnd, rule.mark, true);
     next = deleteInline(next, innerEnd, end);
     next = deleteInline(next, start, innerStart);

@@ -2,7 +2,7 @@
 //
 // Output is normalized, not a copy of the original source:
 //
-// - `**bold**`, `*italic*`, `~~strike~~`, code spans with a fence longer than
+// - `**bold**`, `*italic*`, `~~strike~~`, `==highlight==`, code spans with a fence longer than
 //   any backtick run inside, `[text](url)`, `<url>` autolinks, `![alt](src)`.
 // - ATX headings, `-` bullets, ordered items numbered from the list's start,
 //   `- [ ]` / `- [x]` tasks, nested items indented to the parent's content
@@ -267,6 +267,7 @@ interface InlineContext {
    */
   readonly newline: 'break' | 'soft' | 'entity';
   readonly options: ResolvedMarkdown;
+  readonly escapeHighlight?: boolean;
 }
 
 function contexts(options: MarkdownOptions | undefined) {
@@ -285,8 +286,8 @@ export function serializeInline(inline: Inline, options?: MarkdownOptions): stri
   return inlineToMarkdown(inline, contexts(options).paragraph);
 }
 
-type EmphasisMark = 'bold' | 'italic' | 'strike';
-const EMPHASIS: readonly EmphasisMark[] = ['bold', 'italic', 'strike'];
+const EMPHASIS = ['bold', 'italic', 'strike', 'highlight'] as const;
+type EmphasisMark = (typeof EMPHASIS)[number];
 const isEmphasis = (m: Mark): m is EmphasisMark => (EMPHASIS as readonly Mark[]).includes(m);
 
 function inlineToMarkdown(inline: Inline, ctx: InlineContext): string {
@@ -300,13 +301,15 @@ function inlineToMarkdown(inline: Inline, ctx: InlineContext): string {
     }
   }
   const first = render(spans, ctx, STRATEGIES[0]!);
-  // Emphasis is the one place where the simple rules can fail: a delimiter
-  // that can both open and close may pair with the wrong partner when marks
-  // overlap. Check by parsing the output back, and if it does not give the
-  // same content, try the other strategies.
-  if (!spans.some((s) => s.marks.some(isEmphasis))) return first;
+  // A delimiter can pair with the wrong partner when marks overlap. Check
+  // the output by parsing it back before trying the other strategies.
+  const hasEquals = first.includes('==');
+  if (!hasEquals && !spans.some((s) => s.marks.some(isEmphasis))) return first;
   if (sameInline(parseInline(first, ctx.options), spans)) return first;
-  for (const strategy of STRATEGIES.slice(1)) {
+  // Only escape literal equals signs when they would change the meaning.
+  // Comparisons like `a == b` and setext underlines usually need no change.
+  if (hasEquals) ctx = { ...ctx, escapeHighlight: true };
+  for (const strategy of hasEquals ? STRATEGIES : STRATEGIES.slice(1)) {
     const out = render(spans, ctx, strategy);
     if (sameInline(parseInline(out, ctx.options), spans)) return out;
   }
@@ -381,7 +384,7 @@ export function representableCell(inline: Inline): Inline {
 /**
  * The inline content as Markdown can represent it, which is what parsing the
  * serialized output gives back:
- * - Whitespace at the edges of a bold, italic or strike run moves outside it,
+ * - Whitespace at the edges of a bold, italic, strike or highlight run moves outside it,
  *   because `**foo **` is not valid emphasis. Whitespace in a code span
  *   stays: the delimiter then sits next to the backtick, as in `` **` a`** ``.
  * - A "\n" in a code span is a hard break outside the code span.
@@ -481,6 +484,7 @@ function emphasisMarks(span: Span): EmphasisMark[] {
 function tokenize(spans: readonly Span[], ctx: InlineContext, italic: '*' | '_', bare: boolean): Token[] {
   const tokens: Token[] = [];
   const stack: OpenMark[] = [];
+  const delimiter = { bold: '*', italic, strike: '~', highlight: '=' };
 
   const closeTo = (depth: number) => {
     for (let k = stack.length - 1; k >= depth; k--) {
@@ -502,11 +506,11 @@ function tokenize(spans: readonly Span[], ctx: InlineContext, italic: '*' | '_',
       (a, b) => runEnd(b, index, limit) - runEnd(a, index, limit) || MARK_ORDER.indexOf(a) - MARK_ORDER.indexOf(b),
     );
     for (const mark of toOpen) {
-      let ch = mark === 'strike' ? '~' : mark === 'italic' ? italic : '*';
+      let ch = delimiter[mark];
       // An opener right after a closer of the same character would merge
       // with it into one delimiter run; switch between "*" and "_".
       const last = tokens[tokens.length - 1];
-      if (ch !== '~' && last?.kind === 'delim' && !last.open && last.ch === ch) ch = ch === '*' ? '_' : '*';
+      if ((ch === '*' || ch === '_') && last?.kind === 'delim' && !last.open && last.ch === ch) ch = ch === '*' ? '_' : '*';
       const count = mark === 'italic' ? 1 : 2;
       tokens.push({ kind: 'delim', ch, count, open: true });
       stack.push({ mark, ch, count });
@@ -813,6 +817,7 @@ function escapeText(
       endsLine,
       blockSyntax: ctx.lineStart && startsLine,
       escape: ctx.options.escape,
+      escapeHighlight: ctx.escapeHighlight,
       inline: ctx.options.inline,
       autolinks: ctx.options.autolinks && !tok.inLink,
       marks: marks && { at: marks.at, base: marks.base + out.length },
@@ -833,6 +838,7 @@ function escapeLine(
     blockSyntax: boolean;
     /** Characters syntax extensions need escaped. */
     escape?: string;
+    escapeHighlight?: boolean;
     /** Inline syntax extensions, some of which may read a backslash escape as a token. */
     inline?: readonly InlineSyntax[];
     /** GFM autolink literals are on: plain text that looks like a URL must not read back as a link. */
@@ -864,7 +870,8 @@ function escapeLine(
     // Neighbours as written: an encoded character starts with "&" and ends with ";".
     const prev = i > 0 ? (encodeAt.has(i - 1) ? ';' : line[i - 1]) : o.before;
     const next = i < line.length - 1 ? (encodeAt.has(i + 1) ? '&' : line[i + 1]) : o.after;
-    if (i === blockEscape || urlEscapes?.has(i)) {
+    const highlight = o.escapeHighlight && ch === '=' && (prev === '=' || next === '=');
+    if (i === blockEscape || urlEscapes?.has(i) || highlight) {
       out += bs(ch);
       continue;
     }

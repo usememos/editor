@@ -91,7 +91,7 @@ describe('docToHtml', () => {
     const md = [
       '# Title',
       '',
-      'Some **bold**, *italic*, ~~gone~~, `code` and a [link](http://e.com).\\',
+      'Some **bold**, *italic*, ~~gone~~, ==highlight==, `code` and a [link](http://e.com).\\',
       'Second line.',
       '',
       '- one',

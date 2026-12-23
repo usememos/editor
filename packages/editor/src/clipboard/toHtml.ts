@@ -172,6 +172,7 @@ function spanHtml(span: Span): string {
     html = escapeHtml(span.text).replace(/\n/g, '<br>');
   }
   if (span.marks.includes('code')) html = `<code>${html}</code>`;
+  if (span.marks.includes('highlight')) html = `<mark>${html}</mark>`;
   if (span.marks.includes('strike')) html = `<s>${html}</s>`;
   if (span.marks.includes('italic')) html = `<em>${html}</em>`;
   if (span.marks.includes('bold')) html = `<strong>${html}</strong>`;

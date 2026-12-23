@@ -33,10 +33,11 @@ export interface ThemeClasses {
   readonly raw?: string;
   /** `<img>` */
   readonly image?: string;
-  /** `<strong>`, `<em>`, `<s>` and inline `<code>`. */
+  /** `<strong>`, `<em>`, `<s>`, `<mark>` and inline `<code>`. */
   readonly bold?: string;
   readonly italic?: string;
   readonly strike?: string;
+  readonly highlight?: string;
   readonly code?: string;
   /** `<a>` */
   readonly link?: string;
@@ -63,7 +64,7 @@ export interface ThemeColors {
   /** Highlighted menu items and toolbar buttons. */
   readonly hover?: string;
   readonly danger?: string;
-  /** Behind `<mark>` in rendered HTML, as a tint. */
+  /** Tint behind highlighted text. */
   readonly highlight?: string;
   /** The icon of each callout type, and a light tint of it behind the text. */
   readonly calloutNote?: string;

@@ -266,6 +266,13 @@ describe('blocks', () => {
 describe('inline', () => {
   section('Marks', NONE, [
     ["*a* _a_ **a** __a__ ~a~ ~~a~~ `a`", ["p <i>a</i> <i>a</i> <b>a</b> <b>a</b> <s>a</s> <s>a</s> <code>a</code>"], "*a* *a* **a** **a** ~~a~~ ~~a~~ `a`\n"],
+    ["A ==very important== word.", ["p A <mark>very important</mark> word."], SAME],
+    ["==a **bold** word==", ["p <mark>a </mark><b><mark>bold</mark></b><mark> word</mark>"], SAME],
+    ["a == b and x=y", ["p a == b and x=y"], SAME],
+    ["===a=== and == spaced ==", ["p ===a=== and == spaced =="], SAME],
+    ["=a= and `==code==`", ["p =a= and <code>==code==</code>"], SAME],
+    ["\\==literal== x=y", ["p ==literal== x=y"], "\\=\\=literal\\=\\= x=y\n"],
+    ["![\\==x==](a.png)", ["p <img \"a.png\" alt=\"==x==\">"], "![\\=\\=x\\=\\=](a.png)\n"],
     ["***bold italic***", ["p <b><i>bold italic</i></b>"], SAME],
     ["**bold *both* bold**", ["p <b>bold </b><b><i>both</i></b><b> bold</b>"], SAME],
     ["a**b**c", ["p a<b>b</b>c"], SAME],
@@ -334,6 +341,8 @@ describe('inline', () => {
     ["https://x.com/<tag>", ["p <a \"https://x.com/\">https://x.com/</a><html><tag></html>"], SAME],
     ["*https://x.com*", ["p <a \"https://x.com\"><i>https://x.com</i></a>"], SAME],
     ["_www.x.com_", ["p <a \"http://www.x.com\"><i>www.x.com</i></a>"], "*www.x.com*\n"],
+    ["==https://x.com==", ["p <a \"https://x.com\"><mark>https://x.com</mark></a>"], SAME],
+    ["https://x.com/a==", ["p <a \"https://x.com/a==\">https://x.com/a==</a>"], SAME],
     ["~https://x.com~", ["p <a \"https://x.com\"><s>https://x.com</s></a>"], "~~https://x.com~~\n"],
     ["www.x.com_", ["p <a \"http://www.x.com\">www.x.com</a>_"], "[www.x.com](http://www.x.com)\\_\n"],
     ["xhttps://x.com", ["p xhttps://x.com"], SAME],
@@ -509,7 +518,6 @@ describe('inline', () => {
   ]);
 
   section('Other syntax', NONE, [
-    ["==highlight==", ["p ==highlight=="], SAME],
     ["[[wiki link]]", ["p [[wiki link]]"], "\\[\\[wiki link\\]\\]\n"],
     [":emoji:", ["p :emoji:"], SAME],
     ["{attributes}", ["p {attributes}"], SAME],
@@ -605,7 +613,7 @@ describe('typing', () => {
     for (const ch of text) {
       state = insertText(state, ch);
       if (ch === ' ' || ch === '-') state = applyBlockInputRules(state) ?? state;
-      if ('*_`~)'.includes(ch)) state = applyInlineInputRules(state) ?? state;
+      if ('*_`~=)'.includes(ch)) state = applyInlineInputRules(state) ?? state;
       if (inline.length > 0) state = applyTokenInputRules(state, inline) ?? state;
       if (ch === ' ' && options.autolinks !== false) state = applyAutolinkInputRule(state) ?? state;
     }
@@ -641,6 +649,11 @@ describe('typing', () => {
     ['_a_ ', ['p <i>a</i> ']],
     ['`a` ', ['p <code>a</code> ']],
     ['~~a~~ ', ['p <s>a</s> ']],
+    ['==x=y== next', ['p <mark>x=y</mark> next']],
+    ['`==a==`', ['p <code>==a==</code>']],
+    ['== spaced ==', ['p == spaced ==']],
+    ['===a===', ['p ===a===']],
+    ['\\==a==', ['p \\==a==']],
     ['snake_case_ ', ['p snake_case_ ']],
     ['* a *', ['bullet:0 a *']],
     ['** a **', ['p ** a **']],
@@ -682,7 +695,7 @@ describe('typing', () => {
     it(JSON.stringify(text), () => expect(type(text)).toEqual(expected));
   }
 
-  it.each(['_photo_', '__photo__', '*photo*', '**photo**', '~~photo~~', '`photo`'])('keeps %s literal in a typed image URL', (name) => {
+  it.each(['_photo_', '__photo__', '*photo*', '**photo**', '~~photo~~', '==photo==', '`photo`'])('keeps %s literal in a typed image URL', (name) => {
     const url = `https://example.org/${name}.png`;
     expect(type(`![](${url})`)).toEqual([`p <img "${url}" alt="">`]);
   });

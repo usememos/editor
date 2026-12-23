@@ -67,6 +67,7 @@ const MARK_TAGS: Record<Mark, [string, string?]> = {
   bold: ['strong'],
   italic: ['em'],
   strike: ['s'],
+  highlight: ['mark'],
   code: ['code'],
   html: ['span', 'mbe-raw-html'],
 };

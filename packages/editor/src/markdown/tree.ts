@@ -29,6 +29,7 @@ export function nodeChildren(node: TreeNode): readonly TreeNode[] {
     case 'emphasis':
     case 'strong':
     case 'strike':
+    case 'highlight':
     case 'link':
     case 'image':
       return node.children;

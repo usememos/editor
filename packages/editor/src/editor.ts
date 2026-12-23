@@ -228,6 +228,7 @@ export type ActiveName =
   | 'bold'
   | 'italic'
   | 'strike'
+  | 'highlight'
   | 'code'
   | 'link'
   | 'paragraph'
@@ -274,6 +275,7 @@ export interface EditorCommands {
   toggleBold(): boolean;
   toggleItalic(): boolean;
   toggleStrike(): boolean;
+  toggleHighlight(): boolean;
   toggleCode(): boolean;
   setParagraph(): boolean;
   toggleHeading(attrs: { level: HeadingLevel }): boolean;
@@ -834,6 +836,7 @@ export class Editor {
       case 'bold':
       case 'italic':
       case 'strike':
+      case 'highlight':
       case 'code':
         return cmd.isMarkActive(s, name);
       case 'link':
@@ -1204,6 +1207,7 @@ export class Editor {
       toggleBold: () => run((s) => cmd.toggleMark(s, 'bold')),
       toggleItalic: () => run((s) => cmd.toggleMark(s, 'italic')),
       toggleStrike: () => run((s) => cmd.toggleMark(s, 'strike')),
+      toggleHighlight: () => run((s) => cmd.toggleMark(s, 'highlight')),
       toggleCode: () => run((s) => cmd.toggleMark(s, 'code')),
       setParagraph: () => run((s) => cmd.setBlockType(s, { type: 'paragraph' })),
       toggleHeading: ({ level }) => block({ type: 'heading', level }),
@@ -1298,6 +1302,7 @@ export class Editor {
     inSource('toggleBold', () => run((s) => src.sourceToggleWrap(s, '**')));
     inSource('toggleItalic', () => run((s) => src.sourceToggleWrap(s, '*')));
     inSource('toggleStrike', () => run((s) => src.sourceToggleWrap(s, '~~')));
+    inSource('toggleHighlight', () => run((s) => src.sourceToggleWrap(s, '==')));
     inSource('toggleCode', () => run((s) => src.sourceToggleWrap(s, '`')));
     inSource('setParagraph', () => run((s) => src.sourceSetHeading(s, 0)));
     inSource('toggleHeading', ({ level }: { level: HeadingLevel }) => run((s) => src.sourceSetHeading(s, level)));
@@ -2259,7 +2264,7 @@ export class Editor {
       // Shortcuts are separate undo steps, so undo restores the typed characters.
       const typed = this.state;
       if (text === ' ' || text === '-') this.run((s) => cmd.applyBlockInputRules(s, this.markdown));
-      if (text.length === 1 && '*_`~)'.includes(text)) this.run((s) => cmd.applyInlineInputRules(s));
+      if (text.length === 1 && '*_`~=)'.includes(text)) this.run((s) => cmd.applyInlineInputRules(s));
       if (this.markdown.inline.length > 0) this.run((s) => cmd.applyTokenInputRules(s, this.markdown.inline) ?? s);
       if (text === ' ' && this.markdown.autolinks) this.run((s) => cmd.applyAutolinkInputRule(s) ?? s);
       this.shortcut = this.state.doc !== typed.doc ? { typed, applied: this.state } : null;

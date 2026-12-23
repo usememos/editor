@@ -62,6 +62,8 @@ export type InlineNode =
   | ({ readonly type: 'strong'; readonly children: InlineNode[] } & Positioned)
   /** GFM strikethrough (`~text~` or `~~text~~`). */
   | ({ readonly type: 'strike'; readonly children: InlineNode[] } & Positioned)
+  /** Highlight (`==text==`). */
+  | ({ readonly type: 'highlight'; readonly children: InlineNode[] } & Positioned)
   | LinkNode
   | ImageNode;
 

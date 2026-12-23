@@ -6,10 +6,10 @@
 // identity changed, and history relies on it to keep snapshots cheap.
 
 /** `html` marks raw inline HTML, which is shown as source and saved verbatim. */
-export type Mark = 'bold' | 'italic' | 'strike' | 'code' | 'html';
+export type Mark = 'bold' | 'italic' | 'strike' | 'highlight' | 'code' | 'html';
 
 /** Canonical mark order. Used for sorting and for nesting when rendering. */
-export const MARK_ORDER: readonly Mark[] = ['bold', 'italic', 'strike', 'code', 'html'];
+export const MARK_ORDER: readonly Mark[] = ['bold', 'italic', 'strike', 'highlight', 'code', 'html'];
 
 /** Character used as the text of an inline atom (an image). */
 export const ATOM_CHAR = '￼';

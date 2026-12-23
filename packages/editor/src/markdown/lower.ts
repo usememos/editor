@@ -166,7 +166,7 @@ function mappedText<T extends Block>(block: T, text: string, source: ContentSour
 }
 
 /** Marks of the inline nodes that only add a mark to their children. */
-const NESTED_MARK = { emphasis: 'italic', strong: 'bold', strike: 'strike' } as const;
+const NESTED_MARK = { emphasis: 'italic', strong: 'bold', strike: 'strike', highlight: 'highlight' } as const;
 
 /**
  * `marks` is kept sorted (MARK_ORDER) on the way down, so spans can share the
@@ -206,6 +206,7 @@ function lowerInto(
       case 'emphasis':
       case 'strong':
       case 'strike':
+      case 'highlight':
         lowerInto(node.children, withMark(marks, NESTED_MARK[node.type]), link, out, soft, map);
         break;
       case 'link':

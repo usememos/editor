@@ -19,6 +19,7 @@ const SOURCE_CLASSES: Readonly<Record<MarkupKind, string>> = {
   em: 'mbe-src-em',
   strong: 'mbe-src-strong',
   strike: 'mbe-src-strike',
+  highlight: 'mbe-src-highlight',
   code: 'mbe-src-code',
   link: 'mbe-src-link',
   url: 'mbe-src-url',
