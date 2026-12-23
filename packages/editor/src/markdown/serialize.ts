@@ -48,7 +48,7 @@ import {
 } from '../model';
 import { imageSuffix, imageSuffixText } from './ast';
 import { interruptsParagraph } from './blocks';
-import { AUTOLINK_EMAIL, AUTOLINK_URI, isUnicodePunctuation, isUnicodeWhitespace, parseInline } from './inline';
+import { AUTOLINK_EMAIL, AUTOLINK_URI, flanking, isUnicodePunctuation, isUnicodeWhitespace, parseInline } from './inline';
 import { emailLiterals, isLiteralBoundary, literalHref, urlLiteralAt } from './autolink';
 import { type InlineSyntax, type MarkdownOptions, type ResolvedMarkdown, resolveMarkdown } from './options';
 import { type MarkdownSource, saveWithSource } from './source';
@@ -597,7 +597,7 @@ function edgeChar(token: Token | undefined, end: 'first' | 'last'): string | und
 }
 
 /**
- * Checks every delimiter run against the CommonMark flanking rules and, where
+ * Checks every delimiter run against the parser's flanking rules and, where
  * a delimiter could not open or close, writes the neighbouring word character
  * as an entity: `a**"b"**c` becomes `&#97;**"b"**&#99;`, which parses as
  * intended because an entity counts as punctuation. Whitespace on the inner
@@ -643,15 +643,6 @@ function fixFlanking(tokens: Token[], all: boolean): void {
     }
     i = j;
   }
-}
-
-function flanking(ch: string, before: string | undefined, after: string | undefined) {
-  const b = classify(before);
-  const a = classify(after);
-  const left = a !== 'space' && (a !== 'punct' || b !== 'other');
-  const right = b !== 'space' && (b !== 'punct' || a !== 'other');
-  if (ch === '_') return { canOpen: left && (!right || b === 'punct'), canClose: right && (!left || a === 'punct') };
-  return { canOpen: left, canClose: right };
 }
 
 // -- Rendering --------------------------------------------------------------

@@ -314,6 +314,8 @@ Typed at the start of a paragraph. Undo, or Backspace right after the shortcut, 
 
 Marks combine freely, except that text in a code span takes no other mark. The serializer chooses delimiters and, where needed, character references so the text reads back the same. For example, a letter directly after closing bold is written as `**three!**&#98;`.
 
+When a mark starts or ends with punctuation, a Han, hiragana, katakana or Hangul letter can touch the delimiter on the outside. For example, `这是**「前沿」**模型` makes `「前沿」` bold and saves without adding spaces or character references. Strict CommonMark readers may display the asterisks literally. With Latin letters outside the delimiters, `a**(b)**c` stays plain text.
+
 ### Links and images
 
 ```md

@@ -19,6 +19,29 @@ describe('parseInline', () => {
     ]);
   });
 
+  it('allows punctuation inside marks next to CJK text without adding spaces or entities', () => {
+    for (const [md, spans] of [
+      ['**前沿（frontier）**这种', [t('前沿（frontier）', 'bold'), t('这种')]],
+      ['这是**前沿（frontier）**模型', [t('这是'), t('前沿（frontier）', 'bold'), t('模型')]],
+      ['**前沿。**这种', [t('前沿。', 'bold'), t('这种')]],
+      ['**。**话', [t('。', 'bold'), t('话')]],
+      ['**「引号」**后', [t('「引号」', 'bold'), t('后')]],
+      ['这是**(test)**吗', [t('这是'), t('(test)', 'bold'), t('吗')]],
+      ['は*「テスト」*です', [t('は'), t('「テスト」', 'italic'), t('です')]],
+      ['ユーザー**(ID)**コード', [t('ユーザー'), t('(ID)', 'bold'), t('コード')]],
+      ['~~이전!~~버전', [t('이전!', 'strike'), t('버전')]],
+    ] as const) {
+      expect(parseInline(md), md).toEqual(spans);
+      expect(serializeInline(spans), md).toBe(md);
+    }
+  });
+
+  it('keeps the usual delimiter rules outside CJK boundaries', () => {
+    for (const md of ['**hello!**world', 'a**"b"**c', 'a\u0323**(b)**', '中文 **hello!**world', '**前沿。**word', '中** 词 **文']) {
+      expect(parseInline(md), md).toEqual([t(md)]);
+    }
+  });
+
   it('handles nested and triple delimiters', () => {
     expect(parseInline('***both***')).toEqual([t('both', 'bold', 'italic')]);
     expect(parseInline('**bold *both* bold**')).toEqual([t('bold ', 'bold'), t('both', 'bold', 'italic'), t(' bold', 'bold')]);
@@ -26,6 +49,8 @@ describe('parseInline', () => {
 
   it('does not treat intraword underscores as emphasis', () => {
     expect(parseInline('snake_case_name')).toEqual([t('snake_case_name')]);
+    expect(parseInline('中_文_名')).toEqual([t('中_文_名')]);
+    expect(parseInline('中__「文」__名')).toEqual([t('中'), t('「文」', 'bold'), t('名')]);
   });
 
   it('leaves unmatched delimiters as text', () => {

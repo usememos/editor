@@ -203,6 +203,9 @@ const reBackticks = /`+/y;
 
 const reUnicodeWhitespace = /[\t\n\f\r\p{Zs}]/u;
 const reUnicodePunctuation = /[\p{P}\p{S}]/u;
+// Script extensions include the Japanese long vowel mark (ー). Limit them to letters
+// so combining accents shared with Latin text do not count as CJK boundaries.
+const reCjkLetter = /(?=\p{L})[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
 
 /** Unicode whitespace as the spec defines it (Zs plus tab, LF, FF, CR). */
 export function isUnicodeWhitespace(ch: string): boolean {
@@ -212,6 +215,22 @@ export function isUnicodeWhitespace(ch: string): boolean {
 /** Unicode punctuation as the spec defines it (categories P and S). */
 export function isUnicodePunctuation(ch: string): boolean {
   return reUnicodePunctuation.test(ch);
+}
+
+/** Whether a delimiter run can open or close a mark, both on load and on save. */
+export function flanking(ch: string, before = '\n', after = '\n') {
+  const beforeWs = isUnicodeWhitespace(before);
+  const afterWs = isUnicodeWhitespace(after);
+  const beforePunct = isUnicodePunctuation(before);
+  const afterPunct = isUnicodePunctuation(after);
+  const left = !afterWs && (!afterPunct || beforeWs || beforePunct);
+  const right = !beforeWs && (!beforePunct || afterWs || afterPunct);
+
+  // CJK text needs no space outside a mark that starts or ends with punctuation, as in 这是**「词」**的.
+  return {
+    canOpen: (left && (ch !== '_' || !right || beforePunct)) || (afterPunct && reCjkLetter.test(before)),
+    canClose: (right && (ch !== '_' || !left || afterPunct)) || (beforePunct && reCjkLetter.test(after)),
+  };
 }
 
 /** Decodes one entity reference such as `&amp;` or `&#x41;`. Returns null if it is not a valid one. */
@@ -812,26 +831,13 @@ class InlineParser {
 
     const before = start === 0 ? '\n' : charBefore(this.subject, start);
     const after = this.pos >= this.subject.length ? '\n' : charAt(this.subject, this.pos);
-    const afterWs = isUnicodeWhitespace(after);
-    const afterPunct = isUnicodePunctuation(after);
-    const beforeWs = isUnicodeWhitespace(before);
-    const beforePunct = isUnicodePunctuation(before);
-    const leftFlanking = !afterWs && (!afterPunct || beforeWs || beforePunct);
-    const rightFlanking = !beforeWs && (!beforePunct || afterWs || afterPunct);
-
-    let canOpen = leftFlanking;
-    let canClose = rightFlanking;
-    if (cc !== C_TILDE) {
-      // As in micromark and cmark-gfm, a `*` or `_` run next to a `~`
+    let { canOpen, canClose } = flanking(this.subject[start]!, before, after);
+    if (cc === C_ASTERISK) {
+      // As in micromark and cmark-gfm, a `*` run next to a `~`
       // counts as flanking on that side, so the closing `***` in
       // `***~~a~~***b` closes.
       if (after === '~') canOpen = true;
       if (before === '~') canClose = true;
-    }
-    if (cc === C_UNDERSCORE) {
-      const open = canOpen;
-      canOpen = open && (beforeWs || beforePunct || !canClose);
-      canClose = canClose && (afterWs || afterPunct || !open);
     }
     // GFM strikethrough uses runs of one or two tildes only.
     if (cc === C_TILDE && count > 2) canOpen = canClose = false;
